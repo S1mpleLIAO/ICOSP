@@ -105,6 +105,14 @@ def submit_job(body: JobSubmission, request: Request, response: Response,
     return success(request, dict(job))
 
 
+def owned_jobs_page(conn, owner, limit, offset=0):
+    rows = conn.execute(text(f"""
+        SELECT {JOB_FIELDS} FROM compute_job WHERE owner_id=:owner
+        ORDER BY created_at DESC,id DESC LIMIT :take OFFSET :skip
+    """), {"owner": owner, "take": limit, "skip": offset}).mappings()
+    return [dict(row) for row in rows]
+
+
 @router.get("/jobs")
 def list_jobs(request: Request, page: Annotated[int, Query(ge=1, le=2_147_483_647)] = 1,
               page_size: Annotated[int, Query(ge=1, le=100)] = 20):
@@ -112,11 +120,7 @@ def list_jobs(request: Request, page: Annotated[int, Query(ge=1, le=2_147_483_64
         conn.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         owner = current_session(conn, request)["user_id"]
         total = conn.execute(text("SELECT count(*) FROM compute_job WHERE owner_id=:owner"), {"owner": owner}).scalar_one()
-        rows = conn.execute(text(f"""
-            SELECT {JOB_FIELDS} FROM compute_job WHERE owner_id=:owner
-            ORDER BY created_at DESC,id DESC LIMIT :take OFFSET :skip
-        """), {"owner": owner, "take": page_size, "skip": (page - 1)*page_size}).mappings()
-        items = [dict(row) for row in rows]
+        items = owned_jobs_page(conn, owner, page_size, (page - 1) * page_size)
     return success(request, {"items": items, "total": total, "page": page, "page_size": page_size})
 
 

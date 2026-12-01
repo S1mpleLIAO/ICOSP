@@ -1,0 +1,20 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "平台公告", "version": "1.0"},
+  "servers": [{"url": "https://notice.example.invalid/v1"}],
+  "paths": {
+    "/notices/{category}": {
+      "get": {
+        "operationId": "public_notices",
+        "x-icosp-public-tool": true,
+        "summary": "查询平台公告",
+        "description": "按栏目查询公开的平台公告。",
+        "parameters": [
+          {"name": "category", "in": "path", "required": true, "schema": {"type": "string", "enum": ["maintenance", "events"]}},
+          {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 10}}
+        ],
+        "responses": {"200": {"description": "公开的公告列表"}}
+      }
+    }
+  }
+}

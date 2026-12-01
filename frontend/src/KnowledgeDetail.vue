@@ -15,6 +15,11 @@ const base = ref<BaseDetail>()
 const tab = ref<'documents'|'search'|'settings'>('documents')
 const tabs = {documents:'文档',search:'检索测试',settings:'设置'} as const
 const error = ref('')
+const documentSearch = ref('')
+const visibleDocuments = computed(() => {
+  const query = documentSearch.value.trim().toLocaleLowerCase()
+  return base.value?.documents.filter(doc => doc.filename.toLocaleLowerCase().includes(query)) ?? []
+})
 const working = ref(false)
 const loading = ref(false)
 const message = ref('')
@@ -92,9 +97,11 @@ onBeforeUnmount(() => { active = false; clearTimeout(timer); document.removeEven
       </div>
       <section v-if="tab === 'documents'" class="details-card kb-card kb-form">
         <div class="kb-strip kb-toolbar"><h2>文档列表</h2><button class="text-button" type="button" :disabled="loading || working" @click="refresh">刷新状态</button></div>
+        <label v-if="base.documents.length" class="kb-field">查找文档<input v-model="documentSearch" type="search" placeholder="输入文件名"></label>
         <p v-if="message" role="status" class="kb-muted">{{ message }}</p>
         <div v-if="!base.documents.length" class="jobs-empty"><strong>暂无文档</strong><p>添加第一份文档，预览分段并构建索引。</p></div>
-        <article v-for="doc in base.documents" :key="doc.id" class="kb-document">
+        <p v-else-if="!visibleDocuments.length" class="kb-muted">没有匹配的文档。</p>
+        <article v-for="doc in visibleDocuments" :key="doc.id" class="kb-document">
           <div class="kb-strip kb-toolbar"><h3>{{ doc.filename }}</h3><span class="kb-pill">{{ stateNames[doc.status] }}</span></div>
           <KnowledgeProgress :doc="doc" :rebuilding="base.pending_mode != null"/>
         <small class="kb-small">已发布 {{ doc.chunk_count }} 个分段 · {{ doc.enabled ? '已启用' : '已停用' }}</small>

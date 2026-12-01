@@ -11,6 +11,13 @@ from icosp.core.errors import ApiError, success
 from icosp.modules.agent_gateway.router import router as gateway_router
 from icosp.modules.agents.knowledge.router import router as knowledge_router
 from icosp.modules.assets.model_router import router as model_router
+from icosp.modules.agents.integrations import router as tool_management_router
+from icosp.modules.agents.materials import router as materials_router
+from icosp.modules.agents.openapi_imports import router as openapi_import_router
+from icosp.modules.workflow.publication_router import router as workflow_tool_router
+from icosp.modules.agents.mcp_router import router as mcp_router
+from icosp.modules.workflow.router import router as workflow_router
+from icosp.modules.agents.preview import router as preview_router
 from icosp.modules.agents.router import router as agent_app_router
 from icosp.modules.compute.router import router as compute_router
 from icosp.modules.identity.group_request_routes import router as group_request_router
@@ -22,6 +29,13 @@ app = FastAPI(title="ICOSP", version="0.1.0")
 app.include_router(identity_router, prefix="/api/v1")
 app.include_router(compute_router, prefix="/api/v1")
 app.include_router(agent_app_router, prefix="/api/v1")
+app.include_router(tool_management_router, prefix="/api/v1")
+app.include_router(materials_router, prefix="/api/v1")
+app.include_router(openapi_import_router, prefix="/api/v1")
+app.include_router(workflow_tool_router, prefix="/api/v1")
+app.include_router(mcp_router, prefix="/api/v1")
+app.include_router(workflow_router, prefix="/api/v1")
+app.include_router(preview_router, prefix="/api/v1")
 app.include_router(model_router, prefix="/api/v1")
 app.include_router(knowledge_router, prefix="/api/v1")
 app.include_router(gateway_router, prefix="/api/v1")

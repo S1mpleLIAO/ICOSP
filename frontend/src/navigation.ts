@@ -16,30 +16,52 @@ export const computeMenu = [
 export const computePages = computeMenu.flatMap(group => group.items)
 export const agentHome = 'platforms/agents'
 export const knowledgeHome = agentHome + '/knowledge'
-export const modelsPage = agentHome + '/models'
+export const workflowHome = agentHome + '/workflows'
+export const integrationsHome = agentHome + '/integrations'
+export const modelsPage = integrationsHome + '/models'
+export const integrationTabs = { models: '模型', tools: '工具', 'tools/mcp': 'MCP 服务', 'tools/openapi': 'OpenAPI', 'tools/workflows': '工作流工具', skills: 'Skills', endpoints: '服务端点' } as const
+export type IntegrationTab = keyof typeof integrationTabs
+export function integrationTab(path: string): IntegrationTab | undefined {
+  return (Object.keys(integrationTabs) as IntegrationTab[]).find(tab => path === integrationsHome + '/' + tab)
+}
+export function canonicalPath(path: string) {
+  return path === integrationsHome || path === agentHome + '/models' ? modelsPage : path
+}
+export function appDirectory(kind: 'agent' | 'workflow') {
+  return kind === 'workflow' ? workflowHome : agentHome
+}
+export function directoryQuery(search: string | null, sort: string | null) {
+  const params = new URLSearchParams()
+  if (search) params.set('q', search)
+  if (sort === 'name') params.set('sort', 'name')
+  const value = params.toString()
+  return value ? '?' + value : ''
+}
+export function appPath(kind: 'agent' | 'workflow', id: string) {
+  return (kind === 'workflow' ? workflowHome : agentHome + '/apps') + '/' + encodeURIComponent(id)
+}
+export function appEditorRoute(path: string) {
+  const match = path.match(/^platforms\/agents\/(apps|workflows)\/([A-Za-z0-9_-]+)$/)
+  if (!match) return
+  const kind = match[1] === 'apps' ? 'agent' as const : 'workflow' as const
+  return { kind, id: match[2] === 'new' ? undefined : match[2], title: (match[2] === 'new' ? '新建' : '编辑') + (kind === 'agent' ? ' Agent' : '工作流') }
+}
 export function knowledgeRoute(path: string) {
   if (path === knowledgeHome) return { view: 'list' as const }
   if (path === knowledgeHome + '/new') return { view: 'new' as const }
   const match = path.match(/^platforms\/agents\/knowledge\/([A-Za-z0-9_-]+)(\/documents\/new)?$/)
   if (match && match[1] !== 'new') return { view: match[2] ? 'add' as const : 'detail' as const, id: match[1] }
 }
-export const agentPages = [
-  { path: agentHome, name: '我的应用' },
+export const agentPages: { path: string; name: string; admin?: boolean }[] = [
+  { path: agentHome, name: 'Agent' },
+  { path: workflowHome, name: '工作流' },
   { path: knowledgeHome, name: '知识库' },
-  { path: modelsPage, name: '模型管理' },
+
+  ...Object.entries(integrationTabs).map(([tab, label]) => ({ path: integrationsHome + '/' + tab, name: '集成 · ' + label })),
   { path: agentHome + '/gateway', name: '网关调用' },
   { path: agentHome + '/history', name: '我的调用记录' },
   { path: agentHome + '/admin/gateway', name: '网关管理', admin: true },
 ]
-export const newAgentApp = agentHome + '/apps/new'
-export function agentAppId(path: string) {
-  const match = path.match(/^platforms\/agents\/apps\/([A-Za-z0-9_-]+)$/)
-  return path !== newAgentApp && match ? match[1] : undefined
-}
-export function agentEditorTitle(path: string) {
-  if (path === newAgentApp) return '新建应用'
-  if (agentAppId(path)) return '编辑应用'
-}
 export const management = [
   { path: 'admin/users', name: '用户目录' },
   { path: 'admin/groups', name: '用户组管理' },
@@ -47,7 +69,7 @@ export const management = [
 ] as const
 export function platformFor(path: string) {
   return platforms.find(item => path === 'platforms/' + item.key || (item.key === 'compute' && computePages.some(page => page.path === path))
-    || (item.key === 'agents' && (agentPages.some(page => page.path === path) || !!agentEditorTitle(path) || !!knowledgeRoute(path))))
+    || (item.key === 'agents' && (agentPages.some(page => page.path === path) || !!appEditorRoute(path) || !!knowledgeRoute(path))))
 }
 export function protectedPath(path: string) {
   return path === 'profile' || path === 'my/groups' || !!platformFor(path)
@@ -56,7 +78,7 @@ export function protectedPath(path: string) {
 export function pageTitle(path: string) {
   const knowledge = knowledgeRoute(path)
   if (knowledge) return { list: '知识库', new: '创建知识库', add: '添加文档', detail: '知识库详情' }[knowledge.view]
-  return agentEditorTitle(path) || agentPages.find(item => item.path === path)?.name || computePages.find(item => item.path === path)?.name || platformFor(path)?.name || management.find(item => item.path === path)?.name
+  return appEditorRoute(path)?.title || agentPages.find(item => item.path === path)?.name || computePages.find(item => item.path === path)?.name || platformFor(path)?.name || management.find(item => item.path === path)?.name
     || ({ profile:'个人管理', 'my/groups':'我的用户组', login:'登录账户', register:'注册账户',
       'forgot-password':'找回密码', 'reset-password':'重置密码' } as Record<string,string>)[path] || '用户组详情'
 }

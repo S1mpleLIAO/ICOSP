@@ -11,7 +11,7 @@ import KnowledgeProgress from './KnowledgeProgress.vue'
 const props = defineProps<{ token: string; owner: string; baseId?: string }>()
 const emit = defineEmits<{ ended: [message: string] }>()
 const step = ref(1)
-const source = ref<'files'|'empty'>('files')
+const source = ref<'files'|'empty'>(props.baseId ? 'files' : 'empty')
 const name = ref('')
 const description = ref('')
 const models = ref<EmbeddingModel[]>([])
@@ -218,14 +218,14 @@ onBeforeUnmount(() => { active = false; window.removeEventListener('pagehide',pe
       <template v-if="!baseId">
         <label class="kb-field">知识库名称<input v-model.trim="name" required maxlength="80" placeholder="例如：运维手册"></label>
         <label class="kb-field">描述（选填）<textarea v-model="description" rows="2" maxlength="1000" placeholder="说明知识库包含哪些资料"></textarea></label>
-        <fieldset class="kb-form"><legend>创建方式</legend><div class="kb-actions">
-          <label><input type="radio" v-model="source" value="files"> 上传文档</label>
-          <label><input type="radio" v-model="source" value="empty"> 创建空知识库</label>
+        <fieldset class="kb-form"><legend>初始文档</legend><div class="kb-actions">
+          <label><input type="radio" v-model="source" value="empty"> 建库后添加</label>
+          <label><input type="radio" v-model="source" value="files"> 同时导入文档</label>
         </div></fieldset>
       </template>
       <KnowledgeUpload v-if="initialized" :restored="restoredUploads" v-show="source === 'files'" :token="token" @change="filesChanged" @ended="emit('ended',$event)"/>
       <p v-if="source === 'empty'" class="kb-muted">创建后可在知识库内添加文档、配置索引和检索方式。</p>
-      <div class="kb-actions"><button class="el-button el-button--primary" type="submit" :disabled="busy || (source === 'files' && !ready)">{{ source === 'empty' ? '创建空知识库' : '下一步' }}</button></div>
+      <div class="kb-actions"><button class="el-button el-button--primary" type="submit" :disabled="busy || (source === 'files' && !ready)">{{ source === 'empty' ? '创建知识库' : '下一步' }}</button></div>
     </form>
     <form v-if="step === 2" class="kb-form" @submit.prevent="create">
       <div class="kb-preview-grid">

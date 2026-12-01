@@ -1,4 +1,6 @@
 #!/bin/sh
+# The relocated interpreter uses the host IANA time zone database.
+export PYTHONTZPATH="${PYTHONTZPATH:-/usr/share/zoneinfo}"
 set -eu
 . "$CREDENTIALS_DIRECTORY/db-env"
 # libpq requires a passfile with no group bits. PrivateTmp belongs to this service.

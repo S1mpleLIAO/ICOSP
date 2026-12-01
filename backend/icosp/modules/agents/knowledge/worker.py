@@ -188,7 +188,8 @@ def main():
                     execute(conn, """
                         DELETE FROM kb_upload u WHERE created_at < now()-interval '1 day'
                         AND status IN ('ready','failed') AND NOT EXISTS
-                        (SELECT 1 FROM kb_document d WHERE d.upload_id=u.id)
+                        (SELECT 1 FROM kb_document d WHERE d.upload_id=u.id) AND NOT EXISTS
+                        (SELECT 1 FROM agent_material m WHERE m.upload_id=u.id)
                     """)
                 next_cleanup = time.monotonic() + 3600
             if not process_one():

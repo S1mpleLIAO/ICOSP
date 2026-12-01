@@ -1,14 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import SiliconStack from './SiliconStack.vue'
 import { platforms, type PlatformId } from './platformCatalog'
 import './platform-workspace.css'
 
-const props = defineProps<{ platform: PlatformId }>()
+const props = withDefaults(defineProps<{ platform: PlatformId; section?: number }>(), { section: 1 })
 const workspace = computed(() => platforms[props.platform])
-const selection = ref(0)
-const capability = computed(() => workspace.value.capabilities[selection.value] ?? workspace.value.capabilities[0])
-watch(() => props.platform, () => { selection.value = 0 })
+const capability = computed(() => workspace.value.capabilities[props.section - 1] ?? workspace.value.capabilities[0])
 </script>
 
 <template>
@@ -25,21 +23,11 @@ watch(() => props.platform, () => { selection.value = 0 })
         <div v-else class="pw-arm"><i class="pw-pedestal"/><i class="pw-link lower"/><i class="pw-link upper"/><i class="pw-tool"/></div>
       </div>
     </header>
-    <section class="pw-guide" aria-label="平台功能导览">
-      <div class="pw-index">
-        <h2>功能导览</h2>
-        <div class="pw-options">
-          <button v-for="(step, i) in workspace.capabilities" :key="step.name" type="button"
-            :aria-pressed="selection === i" aria-controls="platform-capability"
-            @click="selection = i">{{ step.name }}<span aria-hidden="true">›</span></button>
-        </div>
-      </div>
-      <div id="platform-capability" class="pw-detail" aria-live="polite" aria-atomic="true">
-        <h3>{{ capability.name }}</h3>
-        <p>{{ capability.description }}</p>
-        <dl><div><dt>输入</dt><dd>{{ capability.input }}</dd></div>
-            <div><dt>输出</dt><dd>{{ capability.output }}</dd></div></dl>
-      </div>
+    <section class="pw-detail" aria-labelledby="platform-capability" aria-live="polite" aria-atomic="true">
+      <h2 id="platform-capability">{{ capability.name }}</h2>
+      <p>{{ capability.description }}</p>
+      <dl><div><dt>输入</dt><dd>{{ capability.input }}</dd></div>
+          <div><dt>输出</dt><dd>{{ capability.output }}</dd></div></dl>
     </section>
   </article>
 </template>

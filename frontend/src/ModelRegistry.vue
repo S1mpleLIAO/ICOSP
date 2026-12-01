@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElButton, ElDialog } from 'element-plus'
 import { ApiError, request } from './api'
 import Field from './Field.vue'
@@ -16,7 +16,7 @@ interface Model {
 }
 interface Endpoint { base_url: string; source: 'builtin' | 'config' | 'admin'; use_proxy: boolean }
 type Result = { kind: 'llm'; text: string } | { kind: 'embedding'; dimension: number; preview: number[] }
-const props = defineProps<{ token: string; admin: boolean }>()
+const props = withDefaults(defineProps<{ token: string; admin: boolean; view?: 'models' | 'endpoints' }>(), { view: 'models' })
 const emit = defineEmits<{ ended: [message: string] }>()
 const names = { llm: '大语言模型', embedding: '嵌入模型' }
 const rows = ref<Model[]>()
@@ -26,7 +26,6 @@ const managing = ref(false)
 const endpointUrl = ref('')
 const endpointProxy = ref(false)
 const endpointError = ref('')
-const endpointFeedback = ref('')
 const sourceName = { builtin: '平台内置', config: '部署配置', admin: '管理员添加' }
 const loading = ref(false)
 const busy = ref(false)
@@ -41,6 +40,30 @@ const feedback = ref('')
 const modelNameError = ref('')
 const draft = ref({ name: '', kind: 'llm' as Kind, scope: 'private' as Scope, base_url: '', provider_model: '', api_key: '' })
 
+const scopes = [{ value: 'all', label: '全部' }, { value: 'private', label: '我的模型' }, { value: 'shared', label: '共享模型' }] as const
+const scope = ref<'all' | Scope>('all')
+const search = ref('')
+const term = computed(() => search.value.trim().toLowerCase())
+const grouped = computed(() => {
+  const groups = new Map<string, Model[]>()
+  for (const model of rows.value ?? []) {
+    if (scope.value !== 'all' && model.scope !== scope.value) continue
+    if (![model.name, model.provider_model, model.base_url, names[model.kind]].some(value => value.toLowerCase().includes(term.value))) continue
+    const group = groups.get(model.base_url)
+    if (group) group.push(model)
+    else groups.set(model.base_url, [model])
+  }
+  return Array.from(groups).sort(([left], [right]) => left.localeCompare(right))
+})
+function connection(endpoint: Endpoint) {
+  return endpoint.use_proxy ? '公网可走平台代理' : '直连'
+}
+const visibleEndpoints = computed(() => endpoints.value.filter(endpoint =>
+  [endpoint.base_url, sourceName[endpoint.source], connection(endpoint)].some(value => value.toLowerCase().includes(term.value))))
+function serviceName(url: string) {
+  try { return new URL(url).host } catch { return url }
+}
+let refreshSequence = 0
 function report(error: unknown) {
   const e = error as ApiError
   if (e.status === 401) emit('ended', '登录已过期，请重新登录。')
@@ -54,35 +77,41 @@ function report(error: unknown) {
   return messages[e.code] || e.message
 }
 async function refresh() {
+  const seq = ++refreshSequence
   loading.value = true
   loadError.value = ''
   try {
     const data = await request<{ items: Model[]; base_urls: string[]; endpoints: Endpoint[] }>('/models', 'GET', undefined, props.token)
+    if (seq !== refreshSequence) return
     rows.value = data.items
     bases.value = data.base_urls
     endpoints.value = data.endpoints
-  } catch (error) { loadError.value = report(error) }
-  finally { loading.value = false }
+  } catch (error) { if (seq === refreshSequence) loadError.value = report(error) }
+  finally { if (seq === refreshSequence) loading.value = false }
 }
 function openEndpoints() {
-  endpointUrl.value = endpointError.value = endpointFeedback.value = ''
+  endpointUrl.value = endpointError.value = feedback.value = ''
   endpointProxy.value = false
   managing.value = true
 }
 async function addEndpoint() {
   if (busy.value) return
+  const token = props.token
   busy.value = true
-  endpointError.value = endpointFeedback.value = ''
+  endpointError.value = ''
   try {
     const body = { base_url: endpointUrl.value.trim(), use_proxy: endpointProxy.value }
-    const added = await request<Endpoint>('/models/endpoints', 'POST', body, props.token)
+    const added = await request<Endpoint>('/models/endpoints', 'POST', body, token)
+    if (token !== props.token) return
     endpoints.value.push(added)
     bases.value.push(added.base_url)
     endpointUrl.value = ''
     endpointProxy.value = false
-    endpointFeedback.value = '已添加服务地址，平台用户现在可以选择它注册模型。'
-  } catch (error) { endpointError.value = report(error) }
-  finally { busy.value = false }
+    managing.value = false
+    search.value = ''
+    feedback.value = '已添加服务端点「' + added.base_url + '」。'
+  } catch (error) { if (token === props.token) endpointError.value = report(error) }
+  finally { if (token === props.token) busy.value = false }
 }
 function openRegistration() {
   Object.assign(draft.value, { name: '', kind: 'llm', scope: 'private', base_url: bases.value[0], provider_model: '', api_key: '' })
@@ -91,18 +120,23 @@ function openRegistration() {
 }
 async function register() {
   if (busy.value) return
+  const token = props.token
   busy.value = true
   formError.value = modelNameError.value = ''
   try {
-    const model = await request<Model>('/models', 'POST', draft.value, props.token)
+    const model = await request<Model>('/models', 'POST', draft.value, token)
+    if (token !== props.token) return
     draft.value.api_key = ''
     creating.value = false
+    search.value = ''
+    scope.value = 'all'
     feedback.value = '已注册模型「' + model.name + '」。'
     await refresh()
   } catch (error) {
+    if (token !== props.token) return
     if ((error as ApiError).field === 'name') modelNameError.value = report(error)
     else formError.value = report(error)
-  } finally { busy.value = false }
+  } finally { if (token === props.token) busy.value = false }
 }
 function openTest(model: Model) {
   selection.value = model
@@ -112,53 +146,86 @@ function openTest(model: Model) {
 }
 async function run() {
   if (!selection.value || busy.value) return
+  const token = props.token
   busy.value = true
   formError.value = ''
   result.value = undefined
   try {
-    result.value = await request<Result>('/models/' + selection.value.id + '/test', 'POST', { text: content.value }, props.token)
-  } catch (error) { formError.value = report(error) }
-  finally { busy.value = false }
+    const output = await request<Result>('/models/' + selection.value.id + '/test', 'POST', { text: content.value }, token)
+    if (token === props.token) result.value = output
+  } catch (error) { if (token === props.token) formError.value = report(error) }
+  finally { if (token === props.token) busy.value = false }
 }
-onMounted(refresh)
+watch(() => props.token, () => {
+  rows.value = undefined
+  bases.value = []
+  endpoints.value = []
+  busy.value = creating.value = managing.value = testing.value = false
+  selection.value = result.value = undefined
+  content.value = ''
+  draft.value.api_key = feedback.value = search.value = ''
+  scope.value = 'all'
+  void refresh()
+}, { immediate: true })
+watch(() => props.view, () => {
+  search.value = feedback.value = ''
+  managing.value = creating.value = testing.value = false
+})
 </script>
 
 <template>
-  <header class="directory-title">
-    <div><h1>模型管理</h1><p class="lead">注册和测试大语言模型、嵌入模型。创建知识库时可以选择这里的嵌入模型。</p></div>
-    <div class="registry-toolbar"><ElButton v-if="admin" :disabled="loading || !rows" @click="openEndpoints">管理服务地址</ElButton>
-      <ElButton type="primary" :disabled="!bases.length || loading" @click="openRegistration">注册模型</ElButton></div>
-  </header>
-  <section class="details-card compute-card">
-    <div class="job-heading"><h2>可用模型</h2><ElButton :loading="loading" @click="refresh">刷新列表</ElButton></div>
+  <section class="registry" aria-labelledby="registry-title">
+    <header class="registry-head">
+      <div><h1 id="registry-title">{{ view === 'models' ? '模型目录' : '服务端点' }}</h1>
+        <p>{{ view === 'models' ? '按服务地址查看、注册和测试大语言模型及嵌入模型。' : '查看平台允许注册模型的服务地址及连接方式。' }}</p>
+      </div>
+      <ElButton v-if="view === 'models'" type="primary" :disabled="!bases.length || loading" @click="openRegistration">注册模型</ElButton>
+      <ElButton v-else-if="admin" type="primary" :disabled="loading" @click="openEndpoints">添加服务端点</ElButton>
+    </header>
+    <div class="registry-toolbar">
+      <div v-if="view === 'models'" class="registry-filters" role="group" aria-label="筛选模型范围">
+        <button v-for="option in scopes" :key="option.value" type="button" :aria-pressed="scope === option.value" @click="scope = option.value">{{ option.label }}</button>
+      </div>
+      <input v-model="search" type="search" :aria-label="view === 'models' ? '搜索模型或服务' : '搜索服务端点'"
+        :placeholder="view === 'models' ? '搜索模型名称、标识或服务地址' : '搜索服务地址、来源或连接方式'">
+      <button type="button" class="text-button" :disabled="loading" @click="refresh">刷新</button>
+    </div>
     <p v-if="feedback" role="status" class="notice">{{ feedback }}</p>
-    <p v-if="loadError" role="alert" class="notice negative">{{ loadError }}</p>
-    <p v-if="loading && !rows" role="status" class="directory-empty">正在加载模型…</p>
-    <p v-else-if="rows && !rows.length" class="directory-empty">还没有可用模型。</p>
-    <table v-if="rows?.length" class="directory-table jobs-table">
-      <caption class="sr-only">可用模型列表</caption>
-      <thead><tr><th scope="col">模型名称</th><th scope="col">类型</th><th scope="col">可见范围</th><th scope="col">服务地址</th><th scope="col">操作</th></tr></thead>
-      <tbody><tr v-for="model in rows" :key="model.id">
-        <td data-label="模型名称"><div class="name-cell"><strong>{{ model.name }}</strong><small v-if="model.provider_model !== model.name">{{ model.provider_model }}</small></div></td>
-        <td data-label="类型">{{ names[model.kind] }}</td><td data-label="可见范围">{{ model.scope === 'shared' ? '平台共享' : '仅自己' }}</td>
-        <td data-label="服务地址">{{ model.base_url }}</td>
-        <td data-label="操作"><button type="button" class="text-button" :aria-label="'测试模型 ' + model.name" @click="openTest(model)">测试模型</button></td>
-      </tr></tbody>
-    </table>
+    <p v-if="loadError" role="alert" class="notice negative">{{ loadError }} <button type="button" class="text-button" @click="refresh">重试</button></p>
+    <p v-if="loading && !rows" role="status" class="directory-empty">正在加载…</p>
+    <template v-else-if="rows && view === 'models'">
+      <p v-if="!grouped.length" class="directory-empty">{{ search || scope !== 'all' ? '没有匹配的模型。' : '还没有可用模型。' }}</p>
+      <section v-for="[base, models] in grouped" :key="base" class="registry-group">
+        <header><h3>{{ serviceName(base) }}</h3><code>{{ base }}</code></header>
+        <table class="directory-table jobs-table"><caption class="sr-only">{{ base }} 的模型</caption>
+          <thead><tr><th scope="col">模型名称</th><th scope="col">服务模型标识</th><th scope="col">类型</th><th scope="col">可见范围</th><th scope="col">操作</th></tr></thead>
+          <tbody><tr v-for="model in models" :key="model.id"><td data-label="模型名称"><strong>{{ model.name }}</strong></td>
+            <td data-label="服务模型标识"><code>{{ model.provider_model }}</code></td><td data-label="类型">{{ names[model.kind] }}</td>
+            <td data-label="可见范围">{{ model.scope === 'shared' ? '平台共享' : '仅自己' }}</td>
+            <td data-label="操作"><button type="button" class="text-button" :aria-label="'测试模型 ' + model.name" @click="openTest(model)">测试模型</button></td>
+          </tr></tbody>
+        </table>
+      </section>
+    </template>
+    <template v-else-if="rows">
+      <p v-if="!visibleEndpoints.length" class="directory-empty">{{ search ? '没有匹配的端点。' : '还没有可信服务端点。' }}</p>
+      <table v-else class="directory-table jobs-table"><caption class="sr-only">可信服务端点</caption>
+        <thead><tr><th scope="col">服务地址</th><th scope="col">来源</th><th scope="col">连接方式</th></tr></thead>
+        <tbody><tr v-for="endpoint in visibleEndpoints" :key="endpoint.base_url">
+          <td data-label="服务地址"><code>{{ endpoint.base_url }}</code></td><td data-label="来源">{{ sourceName[endpoint.source] }}</td>
+          <td data-label="连接方式">{{ connection(endpoint) }}</td>
+        </tr></tbody>
+      </table>
+    </template>
   </section>
-  <ElDialog v-model="managing" title="管理可信服务地址" width="min(600px, 94vw)" align-center destroy-on-close
+  <ElDialog v-model="managing" title="添加服务端点" width="min(540px, 94vw)" align-center destroy-on-close
     :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy">
-    <ul class="registry-endpoints">
-      <li v-for="endpoint in endpoints" :key="endpoint.base_url"><strong>{{ endpoint.base_url }}</strong>
-        <small>{{ sourceName[endpoint.source] }} · {{ endpoint.use_proxy ? '公网可走平台代理' : '直连' }}</small></li>
-    </ul>
     <form class="registry-form" @submit.prevent="addEndpoint">
       <Field v-model="endpointUrl" name="model-endpoint-url" type="url" label="新服务地址" placeholder="http://model-host:8000/v1"
         hint="填写 OpenAI 兼容服务的基础地址。添加后，所有平台用户都可以向此服务发送模型请求。"
         autocomplete="off" :maxlength="512" :disabled="busy" :error="endpointError" required @update:model-value="endpointError=''" />
       <label class="registry-proxy"><input v-model="endpointProxy" type="checkbox" :disabled="busy" /> 公网服务可使用平台代理，本地及内网服务直连</label>
-      <p v-if="endpointFeedback" class="notice" role="status">{{ endpointFeedback }}</p>
-      <div class="registry-actions"><ElButton :disabled="busy" @click="managing=false">关闭</ElButton>
+      <div class="registry-actions"><ElButton :disabled="busy" @click="managing=false">取消</ElButton>
         <ElButton native-type="submit" type="primary" :disabled="!endpointUrl.trim()" :loading="busy">添加地址</ElButton></div>
     </form>
   </ElDialog>
@@ -193,11 +260,22 @@ onMounted(refresh)
   </ElDialog>
 </template>
 <style scoped>
-.registry-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.registry-toolbar :deep(.el-button) { margin: 0; }
-.registry-endpoints { list-style: none; padding: 0; margin: 0 0 20px; }
-.registry-endpoints li { display: grid; gap: 4px; padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-.registry-endpoints small { color: var(--muted); }
+.registry { min-width: 0; color: var(--ink); }
+.registry-head, .registry-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.registry-head { justify-content: space-between; }
+.registry-head h1 { margin: 0; }
+.registry-head p { margin: 6px 0 0; color: var(--muted); font-size: .9rem; }
+.registry-toolbar { margin-top: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.registry-toolbar input { box-sizing: border-box; width: min(100%, 280px); min-height: 38px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+.registry-filters { display: flex; flex-wrap: wrap; gap: 4px; margin-right: auto; }
+.registry-filters button { border: 1px solid transparent; border-radius: 6px; padding: 8px 12px; background: transparent; color: var(--muted); }
+.registry-filters button[aria-pressed=true] { border-color: var(--line); background: #edf5ff; color: var(--link); font-weight: 650; }
+.registry-group { min-width: 0; margin: 20px 0; }
+.registry-group header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 12px; }
+.registry-group h3 { margin: 0; font-size: 1.02rem; overflow-wrap: anywhere; }
+.registry code { font-size: .85rem; overflow-wrap: anywhere; }
+.registry-group header code { color: var(--muted); }
+@media (max-width: 600px) { .registry-filters { flex-basis: 100%; } .registry-toolbar input { flex: 1; min-width: 0; } }
 .registry-proxy { display: flex; align-items: center; gap: 8px; line-height: 1.5; }
 .registry-form { display: grid; gap: 16px; }
 .registry-form .dialog-fields { gap: 6px; }

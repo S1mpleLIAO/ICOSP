@@ -1,58 +1,89 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import BrandMark from './BrandMark.vue'
 import NavDisclosure from './NavDisclosure.vue'
-import { defaultPage, management, platformFor, platforms } from './navigation'
+import WorkspaceNavGroups from './WorkspaceNavGroups.vue'
+import WorkspaceNavIcon from './WorkspaceNavIcon.vue'
+import { defaultPage } from './navigation'
+import { accountArea, currentArea, managementArea, workspaceAreas } from './workspaceMenu'
 import type { Profile } from './api'
-const props = defineProps<{ path: string; profile?: Profile; busy?: boolean }>()
+
+const props = defineProps<{ path: string; section?: number; profile?: Profile; busy?: boolean }>()
 const emit = defineEmits<{ logout: []; navigate: [path: string] }>()
-const menu = ref<'products' | 'account' | null>(null)
+type Menu = 'pages' | 'mobile' | 'account'
+const menu = ref<Menu | null>(null)
+const mobileAreaId = ref('')
 const header = ref<HTMLElement>()
-function toggle(name: 'products' | 'account', open: boolean) {
-  if (open) menu.value = name
-  else if (menu.value === name) menu.value = null
+const content = ref<HTMLElement>()
+const admin = computed(() => props.profile?.is_superadmin === true)
+const active = computed(() => currentArea(props.path, admin.value))
+const activePath = computed(() => props.section ? props.path + '?section=' + props.section : props.path)
+const platforms = computed(() => workspaceAreas(admin.value))
+const primary = computed(() => admin.value ? [...platforms.value, managementArea] : platforms.value)
+const mobileArea = computed(() => primary.value.find(area => area.id === mobileAreaId.value) ||
+  (mobileAreaId.value === accountArea.id ? accountArea : active.value))
+const username = computed(() => props.profile?.username || '账户')
+function toggle(name: Menu, open: boolean) {
+  if (open) {
+    if (name === 'mobile') mobileAreaId.value = active.value.id
+    menu.value = name
+  } else if (menu.value === name) menu.value = null
 }
 function outside(event: PointerEvent) {
-  const el = event.target as Element
-  if (!header.value?.contains(el) || !el.closest('.nav-disclosure')) menu.value = null
+  if (event.target instanceof Element && (!header.value?.contains(event.target) || !event.target.closest('.nav-disclosure'))) {
+    menu.value = null
+  }
 }
 function follow(event: MouseEvent, path: string) {
-  if (event.button || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return
   event.preventDefault()
   menu.value = null
-  if (props.path !== path) emit('navigate',path)
+  if ('/' + path !== location.pathname + location.search) emit('navigate', path)
 }
 function logout() { menu.value = null; emit('logout') }
-onMounted(() => document.addEventListener('pointerdown',outside))
-onBeforeUnmount(() => document.removeEventListener('pointerdown',outside))
+watch([activePath,admin], () => { menu.value = null })
+onMounted(() => document.addEventListener('pointerdown', outside))
+onBeforeUnmount(() => document.removeEventListener('pointerdown', outside))
 </script>
+
 <template>
-  <header ref="header" class="workspace-bar">
-    <div class="workspace-bar-inner">
-      <a :href="'/'+defaultPage" class="wordmark workspace-brand" aria-label="ICOSP 首页" @click="follow($event, defaultPage)"><BrandMark/> ICOSP</a>
-      <nav class="primary-nav" aria-label="主导航">
-        <NavDisclosure id="products-nav" label="切换平台" :open="menu === 'products'" @toggle="toggle('products',$event)">
-          <template #trigger><span class="switch-glyph" aria-hidden="true"><i></i><i></i><i></i><i></i></span>{{ platformFor(path)?.name || '切换平台' }}</template>
-          <nav aria-label="平台列表"><a v-for="product in platforms" :key="product.key" :href="'/platforms/'+product.key"
-            :aria-current="platformFor(path)?.key === product.key ? 'page' : undefined" @click="follow($event,'platforms/'+product.key)">{{ product.name }}</a></nav>
-        </NavDisclosure>
-        <a v-if="profile?.is_superadmin" href="/admin/users" class="primary-link" :class="{selected:path.startsWith('admin/')}"
-          @click="follow($event,'admin/users')">用户管理</a>
+  <div class="wg-shell">
+    <a href="#workspace-content" class="wg-skip" @click.prevent="content?.focus()">跳到业务内容</a>
+    <header ref="header" class="wg-header">
+      <a class="wg-brand wordmark" :href="'/' + defaultPage" aria-label="ICOSP 首页" @click="follow($event,defaultPage)"><BrandMark/>ICOSP</a>
+      <nav class="wg-primary" aria-label="主导航">
+        <div v-for="area in primary" :key="area.id" class="wg-platform" :class="{ 'is-active': area.id === active.id }">
+          <a class="wg-platform-link" :href="'/'+area.path" :aria-current="area.id === active.id ? 'location' : undefined"
+            @click="follow($event, area.path)">{{ area.name }}</a>
+          <NavDisclosure v-if="area.id === active.id" id="workspace-pages" class="wg-caret" :label="area.name + '页面菜单'"
+            :open="menu === 'pages'" @toggle="toggle('pages',$event)">
+            <nav :aria-label="area.name + '页面菜单'"><WorkspaceNavGroups :groups="area.groups" :active-path="activePath" @follow="follow"/></nav>
+          </NavDisclosure>
+        </div>
       </nav>
-      <NavDisclosure id="account-nav" class="account-disclosure" :label="'账户菜单，'+(profile?.username || '账户')" :open="menu === 'account'" @toggle="toggle('account',$event)">
-        <template #trigger><span class="account-initial" aria-hidden="true">{{ (profile?.username || 'U')[0].toUpperCase() }}</span>
-          <span class="account-login" :title="profile?.username">{{ profile?.username || '账户' }}</span></template>
-        <nav aria-label="账户菜单">
-          <a href="/profile" :aria-current="path === 'profile' ? 'page' : undefined" @click="follow($event,'profile')">个人管理</a>
-          <a href="/my/groups" :aria-current="path === 'my/groups' ? 'page' : undefined" @click="follow($event,'my/groups')">我的用户组</a>
-          <a href="/forgot-password" :aria-current="path === 'forgot-password' ? 'page' : undefined" @click="follow($event,'forgot-password')">忘记密码</a>
-          <button type="button" :disabled="busy" @click="logout">退出登录</button>
+      <NavDisclosure id="workspace-mobile" class="wg-mobile" label="平台与页面" :open="menu === 'mobile'" @toggle="toggle('mobile',$event)">
+        <template #trigger><WorkspaceNavIcon name="menu"/><span>{{ active.name }}</span></template>
+        <nav aria-label="平台与页面">
+          <div class="wg-mobile-platforms" role="group" aria-label="选择平台">
+            <button v-for="area in primary" :key="area.id" type="button" :aria-pressed="mobileArea.id === area.id"
+              @click="mobileAreaId = area.id"><WorkspaceNavIcon :name="area.id"/>{{ area.name }}</button>
+          </div>
+          <WorkspaceNavGroups :groups="mobileArea.groups" :active-path="activePath" @follow="follow"/>
         </nav>
       </NavDisclosure>
-    </div>
-    <nav v-if="profile?.is_superadmin && path.startsWith('admin/')" class="management-nav" aria-label="用户管理导航">
-      <a v-for="item in management" :key="item.path" :href="'/'+item.path"
-        :aria-current="path === item.path || path.startsWith(item.path+'/') ? 'page' : undefined" @click="follow($event,item.path)">{{ item.name }}</a>
-    </nav>
-  </header>
+      <NavDisclosure id="account-nav" class="wg-account" :label="'账户菜单，' + username" :open="menu === 'account'" @toggle="toggle('account',$event)">
+        <template #trigger><span class="wg-avatar" aria-hidden="true">{{ Array.from(username)[0].toUpperCase() }}</span>
+          <span class="wg-username" :title="username">{{ username }}</span></template>
+        <nav aria-label="账户菜单">
+          <WorkspaceNavGroups :groups="accountArea.groups" :active-path="activePath" @follow="follow"/>
+          <button type="button" class="wg-logout" :disabled="busy" @click="logout"><WorkspaceNavIcon name="power"/>退出登录</button>
+        </nav>
+      </NavDisclosure>
+    </header>
+    <aside class="wg-sidebar">
+      <div class="wg-sidebar-title"><span><WorkspaceNavIcon :name="active.id === accountArea.id ? 'user' : active.id === managementArea.id ? 'shield' : active.id"/></span><strong>{{ active.name }}</strong></div>
+      <nav :aria-label="active.name + '导航'"><WorkspaceNavGroups :groups="active.groups" :active-path="activePath" @follow="follow"/></nav>
+    </aside>
+    <div id="workspace-content" ref="content" class="wg-content" tabindex="-1"><slot/></div>
+  </div>
 </template>

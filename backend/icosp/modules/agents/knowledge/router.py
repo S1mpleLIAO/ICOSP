@@ -1,6 +1,5 @@
 from pathlib import Path
 from typing import Annotated
-from uuid import uuid4
 
 from fastapi import APIRouter, Path as PathParam, Query, Request, UploadFile
 
@@ -34,10 +33,7 @@ def new_upload(request: Request, file: UploadFile):
             raise ApiError(413, "KNOWLEDGE_FILE_SIZE", "单个文件不能超过 20 MiB")
         if not original:
             raise ApiError(400, "KNOWLEDGE_EMPTY_FILE", "文件为空")
-        key = uuid4().hex
-        service.execute(conn, """
-            INSERT INTO kb_upload(id,owner_id,filename,original,status) VALUES (:id,:owner,:name,:original,'queued')
-        """, id=key, owner=user, name=name, original=original)
+        key = service.enqueue_upload(conn, user, name, original)
         return success(request, service.upload(conn, user, key))
 
 

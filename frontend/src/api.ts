@@ -24,7 +24,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(path: string, method = 'GET', data?: unknown, token?: string, extraHeaders?: HeadersInit): Promise<T> {
+export async function request<T>(path: string, method = 'GET', data?: unknown, token?: string, extraHeaders?: HeadersInit, timeoutMs?: number): Promise<T> {
   const headers = new Headers(extraHeaders)
   headers.set('Accept','application/json')
   const uploading = data instanceof FormData
@@ -34,7 +34,7 @@ export async function request<T>(path: string, method = 'GET', data?: unknown, t
   try {
     response = await fetch('/api/v1' + path, {
       method, headers, body: uploading ? data : data === undefined ? undefined : JSON.stringify(data),
-      cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(uploading ? 120000 : 20000),
+      cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(timeoutMs ?? (uploading ? 120000 : 20000)),
     })
   } catch {
     throw new ApiError(0, '暂时无法连接服务器。请检查网络后重试。')
@@ -43,7 +43,9 @@ export async function request<T>(path: string, method = 'GET', data?: unknown, t
   const payload = await response.json().catch(() => null)
   if (!response.ok || payload?.error) {
     const error = payload?.error
-    const message = response.status >= 500 ? '服务暂时不可用，请稍后重试。' : error?.message || '请求未能完成，请重试。'
+    const toolError = /^(MCP_|OPENAPI_|AGENT_TOOL_|WORKFLOW_)/.test(error?.code ?? '')
+    const fallback = response.status >= 500 ? '服务暂时不可用，请稍后重试。' : '请求未能完成，请重试。'
+    const message = (response.status < 500 || toolError) && typeof error?.message === 'string' ? error.message : fallback
     throw new ApiError(response.status, message, error?.code, error?.field, payload?.request_id)
   }
   if (!payload || !('data' in payload)) throw new ApiError(500, '服务返回的数据不完整，请稍后重试。')

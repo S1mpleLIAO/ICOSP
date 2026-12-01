@@ -32,7 +32,7 @@ onMounted(() => { if (props.route.view === 'list') refresh() })
   <KnowledgeDetail v-else-if="route.view === 'detail' && route.id" :base-id="route.id" :token="token" @ended="emit('ended',$event)"/>
   <section v-else class="kb-surface" aria-labelledby="kb-heading">
     <header class="kb-header">
-      <div><h1 id="kb-heading">知识库</h1><p class="lead">管理文档、构建索引，并测试知识片段的召回效果。</p></div>
+      <div><h1 id="kb-heading">知识库</h1><p class="lead">按主题创建知识库，进入各库添加和管理文档。</p></div>
       <a class="el-button el-button--primary" :href="'/'+knowledgeHome+'/new'">创建知识库</a>
     </header>
     <div class="kb-strip kb-toolbar"><h2>我的知识库 <small v-if="rows" class="kb-small">（{{ rows.length }}）</small></h2>
@@ -51,7 +51,7 @@ onMounted(() => { if (props.route.view === 'list') refresh() })
       </a>
     </div>
     <div v-else-if="rows" class="details-card kb-card jobs-empty">
-      <strong>还没有知识库</strong><p>可以上传文档建立索引，也可以先创建空知识库。</p>
+      <strong>还没有知识库</strong><p>创建第一个知识库后，即可向库中添加多份文档。</p>
     </div>
   </section>
 </template>

@@ -50,18 +50,10 @@
 .pw-link.upper { top:41px; left:63px; width:83px; transform:rotate(18deg); }
 .pw-tool { position:absolute; left:126px; top:66px; width:23px; height:29px; border:4px solid #8d7c63; border-bottom:0; border-radius:6px; transform:rotate(-28deg); }
 
-.pw-guide { display:grid; grid-template-columns: minmax(180px, .36fr) 1fr; gap: clamp(18px,4vw,48px);
+.pw-detail {
   background: rgba(255,255,255,.75); backdrop-filter: blur(20px) saturate(180%);
   border:1px solid #fff; border-radius:19px; padding:clamp(19px,3vw,34px); margin-top:20px; box-shadow:0 8px 24px #455c7910; }
-.pw-index h2 { font-size: 15px; margin-bottom: 11px; color: #566a7e; }
-.pw-options { display:grid; gap:3px; }
-.pw-options button { display:flex; justify-content:space-between; align-items:center; width:100%; padding:10px 12px; border-radius:8px; background:transparent; border:1px solid transparent; color:#334c62; text-align:left; cursor:pointer; }
-.pw-options button span { color:var(--pw-ink); opacity:0; }
-.pw-options button[aria-pressed="true"],.pw-options button:hover { background:var(--pw-light); border-color:var(--pw-edge); color:var(--pw-ink); }
-.pw-options button[aria-pressed="true"] span { opacity:1; }
-.pw-options button:focus-visible { outline:2px solid #007aff; outline-offset:2px; }
-.pw-detail { padding:3px 0; }
-.pw-detail h3 { margin:0; font-size:25px; letter-spacing:-.03em; }
+.pw-detail h2 { margin:0; font-size:25px; letter-spacing:-.03em; }
 .pw-detail dl { margin:24px 0 0; }
 .pw-detail dl div { display:grid; grid-template-columns:48px 1fr; gap:18px; border-top:1px solid #dce5ec; padding:12px 0; font-size:14px; line-height:1.6; }
 .pw-detail dt { color:var(--pw-ink); font-weight:600; }
@@ -70,8 +62,4 @@
   .pw-hero { min-height:0; grid-template-columns:1fr; }
   .pw-heading { padding:24px 22px; }
   .pw-art { display:none; }
-  .pw-guide { grid-template-columns:1fr; gap:20px; }
-  .pw-options { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .pw-options button { border-color:#d9e4ee; }
-  .pw-detail { padding-top:15px; border-top:1px solid #dce5ec; }
 }

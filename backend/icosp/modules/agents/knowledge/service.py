@@ -31,6 +31,14 @@ def owned(conn, owner, kb_id, *, lock=False):
     return row
 
 
+def enqueue_upload(conn, owner, filename, original):
+    key = uuid4().hex
+    execute(conn, """
+        INSERT INTO kb_upload(id,owner_id,filename,original,status) VALUES (:id,:owner,:name,:original,'queued')
+    """, id=key, owner=owner, name=filename, original=original)
+    return key
+
+
 def upload(conn, owner, upload_id, *, preview=False):
     fields = "id,filename,status,error" + (",sections" if preview else "")
     row = one(conn, f"SELECT {fields} FROM kb_upload WHERE owner_id=:owner AND id=:id",

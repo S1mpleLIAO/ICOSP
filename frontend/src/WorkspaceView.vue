@@ -10,7 +10,7 @@ import PlatformWorkspace from './PlatformWorkspace.vue'
 import GroupRequestsView from './GroupRequestsView.vue'
 import { ApiError, request, type Profile, type Session } from './api'
 import { platformFor } from './navigation'
-const props = defineProps<{ path: string; session: Session; challenge: string }>()
+const props = defineProps<{ path: string; section?: number; session: Session; challenge: string }>()
 const emit = defineEmits<{ ended: [message?: string] }>()
 const profile = ref<Profile>()
 const editor = ref<InstanceType<typeof ProfileView>>()
@@ -61,18 +61,19 @@ defineExpose({ guarded, hasUnsaved: () => (editor.value ?? agents.value)?.isDirt
 </script>
 <template>
   <div class="workspace">
-    <WorkspaceHeader :path="path" :profile="profile" :busy="signingOut" @logout="guarded(signOut)" @navigate="navigate"/>
-    <div v-if="error" class="workspace-feedback notice negative" role="alert">{{ error }} <button class="text-button" type="button" @click="loadProfile">重试</button></div>
-    <main v-if="!profile" class="profile-main"><p v-if="loading" role="status">正在载入账户…</p></main>
-    <main v-else-if="denied" class="profile-main"><section class="details-card"><h1>无权访问</h1><p class="lead">此管理页面仅向超级管理员开放。</p><a href="/profile" class="text-button">返回个人管理</a></section></main>
-    <main v-else-if="product" class="profile-main platform-main"><ComputeWorkspace v-if="product.key === 'compute'" :session="session" :path="path" :admin="profile.is_superadmin" @ended="emit('ended',$event)"/><AgentGatewayWorkspace :owner="profile.user_id" ref="agents" v-else-if="product.key === 'agents'" :session="session" :path="path" :admin="profile.is_superadmin" @denied="revokeAdmin" @ended="emit('ended',$event)"/><PlatformWorkspace v-else :platform="product.key"/></main>
-    <main v-else-if="path === 'my/groups' || path === 'admin/group-requests'" class="profile-main">
-      <GroupRequestsView :session="session" :review="path === 'admin/group-requests'" @ended="emit('ended',$event)"/>
-    </main>
-    <ProfileView v-else-if="path === 'profile'" ref="editor" :session="session" :initial-profile="profile" @updated="profile=$event" @ended="emit('ended',$event)"/>
-    <AdminView v-else-if="path.startsWith('admin/')" :path="path" :session="session" @denied="revokeAdmin" @ended="emit('ended',$event)"/>
-    <main v-else-if="path === 'forgot-password' || path === 'reset-password'" class="profile-main recovery-main">
-      <RecoveryView workspace :email="profile.verified_email" :page="path" :challenge="challenge" @ended="emit('ended',$event)"/>
-    </main>
+    <WorkspaceHeader :path="path" :section="section" :profile="profile" :busy="signingOut" @logout="guarded(signOut)" @navigate="navigate">
+      <div v-if="error" class="workspace-feedback notice negative" role="alert">{{ error }} <button class="text-button" type="button" @click="loadProfile">重试</button></div>
+      <main v-if="!profile" class="profile-main"><p v-if="loading" role="status">正在载入账户…</p></main>
+      <main v-else-if="denied" class="profile-main"><section class="details-card"><h1>无权访问</h1><p class="lead">此管理页面仅向超级管理员开放。</p><a href="/profile" class="text-button">返回个人管理</a></section></main>
+      <main v-else-if="product" class="profile-main platform-main"><ComputeWorkspace v-if="product.key === 'compute'" :session="session" :path="path" :admin="profile.is_superadmin" @ended="emit('ended',$event)"/><AgentGatewayWorkspace :owner="profile.user_id" ref="agents" v-else-if="product.key === 'agents'" :session="session" :path="path" :admin="profile.is_superadmin" @denied="revokeAdmin" @ended="emit('ended',$event)"/><PlatformWorkspace v-else :platform="product.key" :section="section || 1"/></main>
+      <main v-else-if="path === 'my/groups' || path === 'admin/group-requests'" class="profile-main">
+        <GroupRequestsView :session="session" :review="path === 'admin/group-requests'" @ended="emit('ended',$event)"/>
+      </main>
+      <ProfileView v-else-if="path === 'profile'" ref="editor" :session="session" :initial-profile="profile" @updated="profile=$event" @ended="emit('ended',$event)"/>
+      <AdminView v-else-if="path.startsWith('admin/')" :path="path" :session="session" @denied="revokeAdmin" @ended="emit('ended',$event)"/>
+      <main v-else-if="path === 'forgot-password' || path === 'reset-password'" class="profile-main recovery-main">
+        <RecoveryView workspace :email="profile.verified_email" :page="path" :challenge="challenge" @ended="emit('ended',$event)"/>
+      </main>
+    </WorkspaceHeader>
   </div>
 </template>

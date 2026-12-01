@@ -9,6 +9,7 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 EnvironmentFile=/research/ICOSP/config/api.env
 EnvironmentFile=/research/ICOSP/config/models.env
 LoadCredential=bgem3.env:/research/ICOSP/config/bgem3.env
+BindReadOnlyPaths=-/research/ICOSP/config/agent-tools:/run/icosp-agent-tools
 LoadCredential=model-key:/research/ICOSP/config/model-key
 LoadCredential=db-env:/research/ICOSP/config/db-env.sh
 LoadCredential=pgpass:/research/ICOSP/config/icosp-17.pgpass
