@@ -5,7 +5,6 @@ import secrets
 from datetime import timezone
 from uuid import uuid4
 
-from argon2 import PasswordHasher, Type
 from argon2.exceptions import VerifyMismatchError
 from fastapi import APIRouter, BackgroundTasks, Request
 from sqlalchemy import text
@@ -14,12 +13,12 @@ from sqlalchemy.engine import Connection
 from icosp.core.db import engine
 from icosp.core.errors import ApiError, success
 from icosp.core.mail import send_registration_email
+from icosp.modules.identity.credentials import passwords
 from icosp.modules.identity.schemas import Login, ProfilePatch, Registration, RegistrationRequest
 
 
 router = APIRouter()
 log = logging.getLogger(__name__)
-passwords = PasswordHasher(time_cost=2, memory_cost=19 * 1024, parallelism=1, type=Type.ID)
 dummy_password_hash = passwords.hash(secrets.token_urlsafe(32))
 
 
@@ -190,7 +189,11 @@ def current_session(conn: Connection, request: Request, *, logout=False):
     if scheme.lower() == "bearer" and token.startswith("loc_") and len(token) <= 128:
         lock = " FOR UPDATE OF s" if logout else ""
         session = conn.execute(text("""
-            SELECT s.id, s.user_id FROM login_session s
+            SELECT s.id, s.user_id, EXISTS (
+                SELECT 1 FROM platform_user_role grant_row JOIN platform_role role ON role.id = grant_row.role_id
+                WHERE grant_row.user_id = s.user_id AND role.code = 'superadmin'
+                  AND role.scope = 'platform' AND role.enabled
+            ) AS is_superadmin FROM login_session s
             JOIN platform_user u ON u.id = s.user_id
             JOIN local_credential c ON c.user_id = u.id
             WHERE s.token_digest = :token_digest AND s.revoked_at IS NULL
@@ -212,7 +215,8 @@ def logout(request: Request):
 @router.get("/me/profile")
 def get_profile(request: Request):
     with engine.begin() as conn:
-        user_id = current_session(conn, request)["user_id"]
+        session = current_session(conn, request)
+        user_id = session["user_id"]
         row = conn.execute(text("""
             SELECT p.user_id, u.display_name, p.full_name, p.phone, p.organization,
                    p.department, p.avatar_ref, c.email_key AS verified_email, p.profile_rev
@@ -220,7 +224,7 @@ def get_profile(request: Request):
             LEFT JOIN local_credential c ON c.user_id = p.user_id
             WHERE p.user_id = :id
         """), {"id": user_id}).mappings().one()
-    return success(request, dict(row))
+    return success(request, {**row, "is_superadmin": session["is_superadmin"]})
 
 
 @router.patch("/me/profile")
@@ -242,3 +246,16 @@ def patch_profile(body: ProfilePatch, request: Request):
             conn.execute(text("UPDATE platform_user SET display_name = :name, updated_at = now() WHERE id = :id"),
                          {"id": user_id, "name": display_name})
     return success(request, {"user_id": user_id, "profile_rev": revision})
+
+
+@router.get("/admin/user-center/summary")
+def user_center_summary(request: Request):
+    with engine.begin() as conn:
+        session = current_session(conn, request)
+        if not session["is_superadmin"]:
+            raise ApiError(403, "FORBIDDEN", "此操作需要平台超级管理员权限")
+        counts = conn.execute(text("""
+            SELECT count(*) AS total_users, count(*) FILTER (WHERE enabled) AS enabled_users
+            FROM platform_user
+        """)).mappings().one()
+    return success(request, dict(counts))

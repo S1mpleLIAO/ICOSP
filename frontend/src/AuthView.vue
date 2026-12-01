@@ -3,13 +3,14 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElButton } from 'element-plus'
 import Field from './Field.vue'
 import BrandMark from './BrandMark.vue'
+import SiliconStack from './SiliconStack.vue'
 import { ApiError, request, type Session } from './api'
 
-const props = defineProps<{ challenge: string; notice: string; hasSession: boolean }>()
-const emit = defineEmits<{ login: [Session]; 'close-challenge': [] }>()
+const props = defineProps<{ page: 'login' | 'register'; challenge: string; notice: string; hasSession: boolean; identifier: string }>()
+const emit = defineEmits<{ login: [Session]; open: [page: 'login' | 'register' | 'profile', identifier?: string] }>()
 type Mode = 'login' | 'request' | 'sent' | 'register' | 'created'
-const mode = ref<Mode>(props.challenge ? 'register' : 'login')
-const form = reactive({ identifier: '', password: '', email: '', username: '', display_name: '' })
+const mode = ref<Mode>(props.challenge ? 'register' : props.page === 'register' ? 'request' : 'login')
+const form = reactive({ identifier: props.identifier, password: '', email: '', username: '', display_name: '' })
 const token = ref(props.challenge)
 const busy = ref(false)
 const errors = ref<Record<string, string>>({})
@@ -19,8 +20,8 @@ const titleRef = ref<HTMLElement>()
 let active = true
 onBeforeUnmount(() => { active = false })
 const screens = {
-  login: ['登录账户', '使用用户名或已验证的邮箱登录。', '登录'],
-  request: ['注册账户', '输入邮箱，我们会向你发送注册链接。', '发送注册链接'],
+  login: ['登录账户', '使用用户名或邮箱登录 ICOSP。', '登录'],
+  request: ['注册账户', '验证邮箱后，即可设置用户名和密码。', '发送注册链接'],
   sent: ['查收注册邮件', '', '返回登录'],
   register: ['设置账户', '设置登录凭据，完成 ICOSP 账户注册。', '完成注册'],
   created: ['账户已创建', '现在可以使用用户名或邮箱登录。', '前往登录'],
@@ -35,8 +36,12 @@ function navigate(next: Mode) {
   nextTick(() => titleRef.value?.focus())
 }
 function leaveRegistration() {
-  if (props.hasSession) emit('close-challenge')
-  else navigate('login')
+  emit('open', props.hasSession ? 'profile' : 'login', form.identifier)
+}
+function follow(event: MouseEvent, page: 'login' | 'register') {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+  event.preventDefault()
+  if (!busy.value) emit('open', page, form.identifier)
 }
 function validate() {
   const result: Record<string, string> = {}
@@ -94,29 +99,28 @@ async function submit() {
 </script>
 
 <template>
-  <main class="auth-layout">
-    <aside class="identity-panel" aria-label="智算运营调度系统">
-      <div class="wordmark"><BrandMark /> ICOSP</div>
-      <div class="identity-content">
-        <p class="english-title" lang="en">Intelligent Computing Operations<br>&amp; Scheduling Platform</p>
-        <p class="product-title">智算运营<br>调度系统<span class="title-dot">.</span></p>
-      </div>
-      <div class="compute-art" aria-hidden="true">
-        <div class="floor"></div>
-        <div class="rack-bank">
-          <div v-for="rack in 3" :key="rack" class="rack" :style="{ '--rack-index': rack - 1 }">
-            <div class="rack-side"></div><div class="rack-top"></div>
-            <div class="rack-face"><i v-for="unit in 9" :key="unit"></i></div>
-          </div>
+  <div class="auth-page" :class="{ 'registration-page': page === 'register' }">
+    <header class="masthead">
+      <div class="brand-stack"><div class="wordmark"><BrandMark/> ICOSP</div><span>账户中心</span></div>
+    </header>
+    <main class="auth-layout">
+      <aside class="identity-panel" aria-label="智算运营调度系统">
+        <div class="identity-content">
+          <p class="product-title">智算运营<span>调度系统</span></p>
+          <p class="english-title" lang="en">Intelligent Computing Operations<br>&amp; Scheduling Platform</p>
         </div>
-      </div>
-    </aside>
-    <section class="auth-surface">
-      <div class="auth-inner">
+        <SiliconStack/>
+      </aside>
+      <section class="auth-surface glass">
+        <div class="auth-inner">
         <div v-if="mode === 'sent' || mode === 'created'" class="result-symbol" aria-hidden="true">{{ mode === 'sent' ? '✉' : '✓' }}</div>
         <h1 ref="titleRef" tabindex="-1">{{ screen[0] }}</h1>
         <p v-if="mode === 'sent'" class="lead">若 <strong>{{ form.email.trim() }}</strong> 可以注册，你将收到一封验证邮件。请打开邮件中的链接继续。</p>
         <p v-else class="lead">{{ screen[1] }}</p>
+        <ol v-if="mode === 'request' || mode === 'register'" class="steps" aria-label="注册进度">
+          <li :class="{ current: mode === 'request' }" :aria-current="mode === 'request' ? 'step' : undefined"><i>{{ mode === 'register' ? '✓' : '1' }}</i>验证邮箱</li>
+          <li :class="{ current: mode === 'register' }" :aria-current="mode === 'register' ? 'step' : undefined"><i>2</i>设置账户</li>
+        </ol>
         <p v-if="feedback" :role="failed ? 'alert' : 'status'" class="notice" :class="{ negative: failed }">{{ feedback }}</p>
         <template v-if="mode === 'sent' || mode === 'created'">
           <ElButton type="primary" class="primary wide" @click="leaveRegistration">{{ hasSession ? '返回个人资料' : screen[2] }}</ElButton>
@@ -137,12 +141,17 @@ async function submit() {
           </fieldset>
           <ElButton native-type="submit" type="primary" class="primary wide" :loading="busy">{{ screen[2] }}</ElButton>
         </form>
-        <div v-if="mode === 'login'" class="auth-switch">还没有账户？ <button type="button" class="text-button" :disabled="busy" @click="navigate('request')">注册账户</button></div>
+        <div v-if="mode === 'login'" class="registration-entry">
+          <div class="or-divider"><span>首次使用 ICOSP？</span></div>
+          <a href="/register" class="alternate wide" @click="follow($event, 'register')">注册账户<span class="arrow" aria-hidden="true">↗</span></a>
+        </div>
         <div v-else-if="mode === 'register' || mode === 'request'" class="auth-switch">
-          <button type="button" class="text-button" :disabled="busy" @click="leaveRegistration">{{ hasSession ? '返回个人资料' : '返回登录' }}</button>
+          <template v-if="hasSession"><button type="button" class="text-button" :disabled="busy" @click="leaveRegistration">返回个人资料</button></template>
+          <template v-else>已有账户？ <a href="/login" class="text-button" @click="follow($event, 'login')">返回登录</a></template>
           <template v-if="mode === 'register'"> · <button type="button" class="text-button" :disabled="busy" @click="navigate('request')">重新获取链接</button></template>
         </div>
       </div>
     </section>
-  </main>
+    </main>
+  </div>
 </template>

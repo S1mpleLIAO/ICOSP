@@ -239,3 +239,27 @@ def test_concurrent_profile_edits_commit_one_version(live):
     after = success(live.api.get("me/profile", headers=headers), 200)
     assert after["display_name"] == winner
     assert after["profile_rev"] == before["profile_rev"] + 1
+
+
+def test_platform_role_is_checked_for_each_request(live):
+    account = live.register()
+    headers = live.login(account, account.username)
+    profile = success(live.api.get("me/profile", headers=headers), 200)
+    assert profile["is_superadmin"] is False
+    path = "admin/user-center/summary"
+    rejected(live.api.get(path), 401)
+    rejected(live.api.get(path, headers=headers), 403)
+    rejected(live.api.patch("me/profile", headers=headers, json={
+        "profile_rev": profile["profile_rev"], "is_superadmin": True
+    }), 400)
+    live.db.execute("""
+        INSERT INTO platform_user_role (user_id,role_id)
+        SELECT %s,id FROM platform_role WHERE code='superadmin'
+    """, (profile["user_id"],))
+    try:
+        summary = success(live.api.get(path, headers=headers), 200)
+        assert summary["total_users"] >= summary["enabled_users"] >= 1
+        assert success(live.api.get("me/profile", headers=headers), 200)["is_superadmin"] is True
+    finally:
+        live.db.execute("DELETE FROM platform_user_role WHERE user_id=%s", (profile["user_id"],))
+    rejected(live.api.get(path, headers=headers), 403)

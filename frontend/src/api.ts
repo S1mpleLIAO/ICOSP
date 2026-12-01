@@ -6,7 +6,8 @@ export interface Session {
 
 export interface Profile {
   user_id: string
-  verified_email: string
+  verified_email: string | null
+  is_superadmin: boolean
   profile_rev: number
   display_name: string
   full_name: string | null

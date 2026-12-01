@@ -157,9 +157,9 @@ onBeforeUnmount(() => { active = false; window.removeEventListener('beforeunload
       <div v-if="profile" class="profile-layout">
         <aside class="account-card">
           <div class="avatar" aria-hidden="true">{{ [...profile.display_name][0] }}</div>
-          <h2>{{ profile.display_name }}</h2>
+          <div><h2>{{ profile.display_name }}</h2><span v-if="profile.is_superadmin" class="role-badge">超级管理员</span></div>
           <dl class="account-info">
-            <dt>已验证邮箱</dt><dd>{{ profile.verified_email }}</dd>
+            <dt>{{ profile.verified_email ? '已验证邮箱' : '邮箱' }}</dt><dd>{{ profile.verified_email || '未绑定' }}</dd>
             <dt>用户 ID</dt><dd class="mono">{{ profile.user_id }}</dd>
             <template v-if="profile.avatar_ref"><dt>头像引用</dt><dd>{{ profile.avatar_ref }}</dd></template>
           </dl>
