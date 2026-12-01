@@ -4,7 +4,7 @@ Intelligent Computing Operations & Scheduling Platform。第一批交付用户�
 
 ## 访问开发环境
 
-从 192.168.11.0/24 内网的设备直接打开 [登录页](http://192.168.11.7:18080/login) 或[注册页](http://192.168.11.7:18080/register)。Web 入口通过同一端口转发 API 请求。允许访问的来源网段配置在 nginx.conf 中。
+能通过内网或 VPN 访问 192.168.11.7:18080 的设备可以直接打开 [登录页](http://192.168.11.7:18080/login) 或[注册页](http://192.168.11.7:18080/register)。Web 入口通过同一端口转发 API 请求。登录后按账户角色授权。
 
 注册验证链接指向上述内网入口，有效期 15 分钟。开发收件箱由授权人员在服务器回环地址 127.0.0.1:18025 访问，凭据位于 /research/ICOSP/config/mailbox-admin.env。
 
