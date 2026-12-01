@@ -1,0 +1,53 @@
+import uuid
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from starlette.exceptions import HTTPException
+
+from icosp.core.db import engine
+from icosp.core.errors import ApiError, success
+from icosp.modules.identity.router import router as identity_router
+
+app = FastAPI(title="ICOSP", version="0.1.0")
+app.include_router(identity_router, prefix="/api/v1")
+
+
+@app.middleware("http")
+async def identify_request(request: Request, call_next):
+    request.state.request_id = uuid.uuid4().hex
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = request.state.request_id
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def error_response(request: Request, exc: ApiError) -> JSONResponse:
+    error = {"code": exc.code, "message": exc.message, "retryable": exc.status in (429, 503)}
+    if exc.field:
+        error["field"] = exc.field
+    return JSONResponse({"request_id": request.state.request_id, "error": error}, status_code=exc.status)
+
+
+@app.exception_handler(ApiError)
+async def handle_business_error(request: Request, exc: ApiError):
+    return error_response(request, exc)
+
+
+@app.exception_handler(RequestValidationError)
+async def handle_validation(request: Request, exc: RequestValidationError):
+    field = ".".join(str(key) for key in exc.errors()[0]["loc"] if key != "body")
+    return error_response(request, ApiError(400, "INVALID_FIELD", "请检查提交的字段、类型和长度", field))
+
+
+@app.exception_handler(HTTPException)
+async def handle_http_error(request: Request, exc: HTTPException):
+    return error_response(request, ApiError(exc.status_code, "HTTP_ERROR", "请求的路径或方法不可用"))
+
+
+@app.get("/api/v1/health")
+def health(request: Request):
+    with engine.connect() as connection:
+        connection.execute(text("SELECT 1"))
+    return success(request, {"status": "ok"})

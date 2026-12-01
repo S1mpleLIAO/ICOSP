@@ -1,0 +1,16 @@
+[Unit]
+Description=ICOSP development registration inbox
+After=network.target
+[Service]
+User=icosp-mail
+Group=icosp-mail
+LoadCredential=auth:/research/ICOSP/config/mailpit.auth
+ExecStart=/research/ICOSP/tools/mailpit/mailpit --listen 127.0.0.1:18025 --smtp 127.0.0.1:1025 --ui-auth-file=%d/auth --database /research/ICOSP/data/mailpit/messages.db --max 100 --max-age 1d --disable-version-check
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/research/ICOSP/data/mailpit
+[Install]
+WantedBy=multi-user.target

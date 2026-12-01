@@ -1,0 +1,16 @@
+[Unit]
+Description=ICOSP web interface
+After=network.target icosp-api.service
+[Service]
+User=icosp-web
+Group=icosp-web
+LoadCredential=nginx.conf:/research/ICOSP/config/nginx.conf
+ExecStart=/usr/sbin/nginx -p /research/ICOSP/run/web -c %d/nginx.conf -g "daemon off;"
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/research/ICOSP/run/web
+[Install]
+WantedBy=multi-user.target

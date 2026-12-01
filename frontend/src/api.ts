@@ -1,0 +1,71 @@
+export interface Session {
+  access_token: string
+  user_id: string
+  expires_at: string
+}
+
+export interface Profile {
+  user_id: string
+  verified_email: string
+  profile_rev: number
+  display_name: string
+  full_name: string | null
+  phone: string | null
+  organization: string | null
+  department: string | null
+  avatar_ref: string | null
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string, public code = '', public field = '', public requestId = '') {
+    super(message)
+  }
+}
+
+export async function request<T>(path: string, method = 'GET', data?: unknown, token?: string): Promise<T> {
+  const headers = new Headers({ Accept: 'application/json' })
+  if (data !== undefined) headers.set('Content-Type', 'application/json')
+  if (token) headers.set('Authorization', 'Bearer ' + token)
+  let response: Response
+  try {
+    response = await fetch('/api/v1' + path, {
+      method, headers, body: data === undefined ? undefined : JSON.stringify(data),
+      cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(20000),
+    })
+  } catch {
+    throw new ApiError(0, '暂时无法连接服务器。请检查网络后重试。')
+  }
+  if (response.status === 204) return undefined as T
+  const payload = await response.json().catch(() => null)
+  if (!response.ok || payload?.error) {
+    const error = payload?.error
+    const message = response.status >= 500 ? '服务暂时不可用，请稍后重试。' : error?.message || '请求未能完成，请重试。'
+    throw new ApiError(response.status, message, error?.code, error?.field, payload?.request_id)
+  }
+  if (!payload || !('data' in payload)) throw new ApiError(500, '服务返回的数据不完整，请稍后重试。')
+  return payload.data as T
+}
+
+const sessionKey = 'icosp.session.v1'
+export function storeSession(session: Session | null) {
+  try {
+    if (session) sessionStorage.setItem(sessionKey, JSON.stringify(session))
+    else sessionStorage.removeItem(sessionKey)
+  } catch { /* The current tab can still use its in-memory session. */ }
+}
+
+export function readSession(): Session | null {
+  try {
+    const session: Session = JSON.parse(sessionStorage.getItem(sessionKey) || 'null')
+    if (session?.access_token && session.user_id && Date.parse(session.expires_at) > Date.now()) return session
+  } catch { /* Storage can be disabled in a private tab. */ }
+  storeSession(null)
+  return null
+}
+
+export function consumeChallenge(): string {
+  if (!location.hash.startsWith('#register?')) return ''
+  const token = new URLSearchParams(location.hash.slice(location.hash.indexOf('?') + 1)).get('token') || ''
+  history.replaceState(history.state, '', location.pathname + location.search)
+  return token
+}

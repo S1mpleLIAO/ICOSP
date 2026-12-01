@@ -1,0 +1,19 @@
+[Unit]
+Description=ICOSP user center API
+After=network.target icosp-mail.service
+[Service]
+User=icosp-run
+Group=icosp-run
+WorkingDirectory=/research/ICOSP/repo/backend
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/research/ICOSP/config/api.env
+LoadCredential=db-env:/research/ICOSP/config/db-env.sh
+LoadCredential=pgpass:/research/ICOSP/config/icosp-17.pgpass
+ExecStart=/research/ICOSP/repo/deploy/serve-api.sh
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+[Install]
+WantedBy=multi-user.target
