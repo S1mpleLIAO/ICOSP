@@ -15,8 +15,18 @@ export const computeMenu = [
 ]
 export const computePages = computeMenu.flatMap(group => group.items)
 export const agentHome = 'platforms/agents'
+export const knowledgeHome = agentHome + '/knowledge'
+export const modelsPage = agentHome + '/models'
+export function knowledgeRoute(path: string) {
+  if (path === knowledgeHome) return { view: 'list' as const }
+  if (path === knowledgeHome + '/new') return { view: 'new' as const }
+  const match = path.match(/^platforms\/agents\/knowledge\/([A-Za-z0-9_-]+)(\/documents\/new)?$/)
+  if (match && match[1] !== 'new') return { view: match[2] ? 'add' as const : 'detail' as const, id: match[1] }
+}
 export const agentPages = [
   { path: agentHome, name: '我的应用' },
+  { path: knowledgeHome, name: '知识库' },
+  { path: modelsPage, name: '模型管理' },
   { path: agentHome + '/gateway', name: '网关调用' },
   { path: agentHome + '/history', name: '我的调用记录' },
   { path: agentHome + '/admin/gateway', name: '网关管理', admin: true },
@@ -37,13 +47,15 @@ export const management = [
 ] as const
 export function platformFor(path: string) {
   return platforms.find(item => path === 'platforms/' + item.key || (item.key === 'compute' && computePages.some(page => page.path === path))
-    || (item.key === 'agents' && (agentPages.some(page => page.path === path) || !!agentEditorTitle(path))))
+    || (item.key === 'agents' && (agentPages.some(page => page.path === path) || !!agentEditorTitle(path) || !!knowledgeRoute(path))))
 }
 export function protectedPath(path: string) {
   return path === 'profile' || path === 'my/groups' || !!platformFor(path)
     || management.some(item => item.path === path) || /^admin\/groups\/[A-Za-z0-9_-]+$/.test(path)
 }
 export function pageTitle(path: string) {
+  const knowledge = knowledgeRoute(path)
+  if (knowledge) return { list: '知识库', new: '创建知识库', add: '添加文档', detail: '知识库详情' }[knowledge.view]
   return agentEditorTitle(path) || agentPages.find(item => item.path === path)?.name || computePages.find(item => item.path === path)?.name || platformFor(path)?.name || management.find(item => item.path === path)?.name
     || ({ profile:'个人管理', 'my/groups':'我的用户组', login:'登录账户', register:'注册账户',
       'forgot-password':'找回密码', 'reset-password':'重置密码' } as Record<string,string>)[path] || '用户组详情'

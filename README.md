@@ -17,9 +17,9 @@ Intelligent Computing Operations & Scheduling Platform。用户中心支持邮�
 | backend/icosp/core | 数据库连接、业务错误、SMTP 投递 |
 | backend/icosp/modules/identity | 用户、凭据、注册验证、会话和个人资料 |
 | backend/icosp/modules/compute | CPU 作业接口、独立 Worker 与本机执行器 |
-| backend/icosp/modules/agents | 私有应用草稿的创建、复制与版本校验 |
+| backend/icosp/modules/agents | 私有应用草稿、知识库向导、Docling 解析、索引任务与检索 |
 | backend/icosp/modules/agent_gateway | 本地服务调用、端点轮询、个人授权与调用记录 |
-| backend/icosp/modules | 另设 assets、workflow、aigc、robotics、operations 业务目录，供后续批次实现 |
+| backend/icosp/modules | assets 管理共享与个人模型；另设 workflow、aigc、robotics、operations 业务目录，供后续批次实现 |
 | backend/migrations | Alembic 迁移；0001_identity 建立身份基础，0002_platform_admin 增加平台角色，0003_user_groups 增加用户组和成员关系，0004_group_requests 记录申请与审核，0005_local_cpu_jobs 建作业及日志表，0006_resource_catalog 增加池、规格和作业资源快照，0007_agent_gateway 增加网关端点、授权与调用记录，0008_agent_apps 保存应用草稿 |
 | backend/tests | 通过 Web 入口测试身份接口，验证真实数据库和收件箱 |
 | deploy | 服务定义、启动脚本和配置样例。服务器实际配置集中在 /research/ICOSP/config |
@@ -106,3 +106,17 @@ tar -C / -cf - usr/bin/busybox | docker import --change 'USER 65534:65534' - ico
 进入[网关调用](http://192.168.11.7:18080/platforms/agents/gateway)可调用本机内置文本统计服务，查看字符数、行数和处理端点。管理员可以直接试用，也可以在「网关管理」中按用户名授予或撤销调用权限、启停两个预置端点、调整每个账号每分钟的调用上限（默认 30）。普通用户在「调用记录」中查看自己的成功与拒绝记录。
 
 两个端点在 API 进程内执行，用于验证网关调用链。相同账号用相同请求键和输入重试成功调用时，会取回原结果；撤销权限后重新鉴权。调用记录仅保存必要元数据、统计结果和用于幂等校验的摘要。后续可在 agent_gateway 接入实际模型服务。
+
+## 智能体知识库与模型管理
+
+登录后可在「智能体 → 模型管理」测试平台 Embedding，也可以注册自己的 LLM 或 Embedding。管理员可以登记 OpenAI 兼容服务的基础地址，并选择共享模型。个人密钥加密存储，解密密钥由 systemd 在启动时提供。
+
+「智能体 → 知识库」支持创建空库，或上传 PDF、DOCX、Markdown、UTF-8 TXT。每个文件最大 20 MiB。用户可调整分隔符、长度、重叠与清洗规则，按文件预览后提交。知识 Worker 持久化解析和索引状态。检索测试支持向量、全文和加权混合检索，可展开命中段的上下文。重建成功后才切换已发布的索引。
+
+部署在项目库中启用 PostgreSQL 扩展 `vector`，用 Alembic 升级至当前版本。API 与 `icosp-knowledge.service` 共用 `/research/ICOSP/config/models.env`、`bgem3.env` 和 `model-key`。配置样例在 `deploy/models.env.example`。首次部署为 `model-key` 生成 Fernet 密钥，迁移现有部署时须随加密凭据备份并恢复原密钥。内置硅基流动模型使用已有 `bgem3.env`。部署单元与 Nginx 配置见 `deploy/`。Docling 接口地址由 `ICOSP_DOCLING_URL` 配置，原始文档、解析结果、分段与向量均保存在项目数据库中。
+
+Web 服务以 `icosp-web` 运行。首次部署或迁移时，使用以下命令初始化 Nginx 的私有缓冲目录。大于内存缓冲区的上传会写入 `body`，所以配置检查也应以服务账号执行。
+~~~sh
+install -d -m 0700 -o icosp-web -g icosp-web /research/ICOSP/run/web/{body,proxy,fastcgi,uwsgi,scgi}
+runuser -u icosp-web -- /usr/sbin/nginx -t -p /research/ICOSP/run/web -c /research/ICOSP/repo/deploy/nginx.conf
+~~~

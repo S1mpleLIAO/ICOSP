@@ -27,13 +27,14 @@ export class ApiError extends Error {
 export async function request<T>(path: string, method = 'GET', data?: unknown, token?: string, extraHeaders?: HeadersInit): Promise<T> {
   const headers = new Headers(extraHeaders)
   headers.set('Accept','application/json')
-  if (data !== undefined) headers.set('Content-Type', 'application/json')
+  const uploading = data instanceof FormData
+  if (data !== undefined && !uploading) headers.set('Content-Type', 'application/json')
   if (token) headers.set('Authorization', 'Bearer ' + token)
   let response: Response
   try {
     response = await fetch('/api/v1' + path, {
-      method, headers, body: data === undefined ? undefined : JSON.stringify(data),
-      cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(20000),
+      method, headers, body: uploading ? data : data === undefined ? undefined : JSON.stringify(data),
+      cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(uploading ? 120000 : 20000),
     })
   } catch {
     throw new ApiError(0, '暂时无法连接服务器。请检查网络后重试。')
@@ -50,8 +51,13 @@ export async function request<T>(path: string, method = 'GET', data?: unknown, t
 }
 
 const sessionKey = 'icosp.session.v1'
+export const sessionDraftPrefix = 'icosp.draft.v1.'
 export function storeSession(session: Session | null) {
   try {
+    // Signing in starts a fresh session, including when a different account uses this tab.
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith(sessionDraftPrefix)) sessionStorage.removeItem(key)
+    }
     if (session) sessionStorage.setItem(sessionKey, JSON.stringify(session))
     else sessionStorage.removeItem(sessionKey)
   } catch { /* The current tab can still use its in-memory session. */ }

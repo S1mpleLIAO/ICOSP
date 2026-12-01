@@ -1,0 +1,22 @@
+[Unit]
+Description=ICOSP knowledge document and index worker
+After=network.target
+[Service]
+User=icosp-run
+Group=icosp-run
+WorkingDirectory=/research/ICOSP/repo/backend
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/research/ICOSP/config/models.env
+LoadCredential=bgem3.env:/research/ICOSP/config/bgem3.env
+LoadCredential=model-key:/research/ICOSP/config/model-key
+LoadCredential=db-env:/research/ICOSP/config/db-env.sh
+LoadCredential=pgpass:/research/ICOSP/config/icosp-17.pgpass
+ExecStart=/research/ICOSP/repo/deploy/project-python -m icosp.modules.agents.knowledge.worker
+RestartSec=3
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+[Install]
+WantedBy=multi-user.target

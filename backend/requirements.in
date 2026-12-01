@@ -7,3 +7,5 @@ psycopg[binary]>=3,<4
 argon2-cffi
 pytest
 httpx
+cryptography
+python-multipart

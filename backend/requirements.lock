@@ -8,6 +8,7 @@ argon2-cffi-bindings==26.2.0
 certifi==2026.11.20
 cffi==2.1.1
 click==8.5.1
+cryptography==50.0.2
 fastapi==0.165.0
 h11==0.16.0
 httpcore==1.0.9
@@ -26,6 +27,7 @@ pydantic==2.14.4
 pydantic-core==2.50.5
 pygments==2.21.0
 pytest==9.2.0
+python-multipart==0.0.34
 sqlalchemy==2.1.9
 starlette==1.10.0
 typing-extensions==4.16.0

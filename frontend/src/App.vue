@@ -113,7 +113,7 @@ onBeforeUnmount(() => {
 
 <template>
   <ElConfigProvider :locale="zhCn">
-    <WorkspaceView v-if="session && route !== 'register' && route !== 'login'" ref="workspace" :key="route + challenge" :path="route" :challenge="challenge" :session="session" @ended="endSession"/>
+    <WorkspaceView v-if="session && route !== 'register' && route !== 'login'" ref="workspace" :key="session.user_id + session.expires_at + route + challenge" :path="route" :challenge="challenge" :session="session" @ended="endSession"/>
     <RecoveryView v-else-if="route === 'forgot-password' || route === 'reset-password'" :key="route + challenge" :page="route"
       :challenge="challenge" @ended="endSession"/>
     <AuthView v-else :key="route + challenge" :page="route === 'register' ? 'register' : 'login'"
