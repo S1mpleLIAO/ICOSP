@@ -1,0 +1,17 @@
+[Unit]
+Description=ICOSP fixed local container operations
+Requires=icosp-container.socket
+After=docker.service
+
+[Service]
+DynamicUser=yes
+SupplementaryGroups=docker
+ExecStart=/usr/bin/python3 -I /research/ICOSP/repo/deploy/container-broker.py
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+UMask=0077
+Restart=on-failure

@@ -8,6 +8,9 @@ from starlette.exceptions import HTTPException
 
 from icosp.core.db import engine
 from icosp.core.errors import ApiError, success
+from icosp.modules.agent_gateway.router import router as gateway_router
+from icosp.modules.agents.router import router as agent_app_router
+from icosp.modules.compute.router import router as compute_router
 from icosp.modules.identity.group_request_routes import router as group_request_router
 from icosp.modules.identity.management_routes import router as management_router
 from icosp.modules.identity.password_routes import router as password_router
@@ -15,6 +18,9 @@ from icosp.modules.identity.router import router as identity_router
 
 app = FastAPI(title="ICOSP", version="0.1.0")
 app.include_router(identity_router, prefix="/api/v1")
+app.include_router(compute_router, prefix="/api/v1")
+app.include_router(agent_app_router, prefix="/api/v1")
+app.include_router(gateway_router, prefix="/api/v1")
 app.include_router(management_router, prefix="/api/v1")
 app.include_router(group_request_router, prefix="/api/v1")
 app.include_router(password_router, prefix="/api/v1")

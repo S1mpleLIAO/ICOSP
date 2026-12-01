@@ -1,0 +1,27 @@
+[Unit]
+Description=ICOSP local compute worker
+After=network.target
+
+[Service]
+User=icosp-worker
+Group=icosp-worker
+SupplementaryGroups=icosp-run
+WorkingDirectory=/research/ICOSP/repo/backend
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/research/ICOSP/config/worker.env
+LoadCredential=db-env:/research/ICOSP/config/db-env.sh
+LoadCredential=pgpass:/research/ICOSP/config/icosp-17.pgpass
+ExecStart=/research/ICOSP/repo/deploy/project-python -m icosp.modules.compute.worker
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=75
+CPUQuota=400%
+MemoryMax=2G
+TasksMax=32
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

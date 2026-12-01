@@ -1,0 +1,7 @@
+{
+  "profile": "product-admin",
+  "canonicalMap": "DESIGN.md",
+  "requiredCapabilities": ["Select/Listbox"],
+  "ownership": {"Select/Listbox": "native"},
+  "sourceRoots": ["frontend/src"]
+}

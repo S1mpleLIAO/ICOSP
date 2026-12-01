@@ -2,6 +2,10 @@
 
 ICOSP（Intelligent Computing Operations & Scheduling Platform，智算运营调度系统）独立开发、独立部署。现有算力管理平台仅用于设计参考。
 
+## 当前开发阶段
+
+ICOSP 当前处于原型开发阶段，优先跑通各平台的核心用户流程。算力调度、AIGC 创作、智能体和具身智能后续将分别根据使用反馈调整页面与业务流程，并逐步扩展各自的功能。
+
 ## 工作位置
 
 - 项目运行配置的权威位置是 `/research/ICOSP/config/`，清单、权限与迁移步骤见该目录的 `README.md`。后续 API、Worker、SMTP、Web 入口等现场配置放在此目录，仓库可维护无凭据的示例和通用默认值。共享 PostgreSQL 实例由宿主管理，项目连接参数统一读取 `config/db-env.sh`。

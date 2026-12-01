@@ -1,0 +1,11 @@
+[Unit]
+Description=ICOSP local container control socket
+
+[Socket]
+ListenStream=/run/icosp-container.sock
+SocketGroup=icosp-worker
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

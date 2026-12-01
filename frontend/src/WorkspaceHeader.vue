@@ -34,7 +34,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown',outside))
         <NavDisclosure id="products-nav" label="切换平台" :open="menu === 'products'" @toggle="toggle('products',$event)">
           <template #trigger><span class="switch-glyph" aria-hidden="true"><i></i><i></i><i></i><i></i></span>{{ platformFor(path)?.name || '切换平台' }}</template>
           <nav aria-label="平台列表"><a v-for="product in platforms" :key="product.key" :href="'/platforms/'+product.key"
-            :aria-current="path === 'platforms/'+product.key ? 'page' : undefined" @click="follow($event,'platforms/'+product.key)">{{ product.name }}</a></nav>
+            :aria-current="platformFor(path)?.key === product.key ? 'page' : undefined" @click="follow($event,'platforms/'+product.key)">{{ product.name }}</a></nav>
         </NavDisclosure>
         <a v-if="profile?.is_superadmin" href="/admin/users" class="primary-link" :class="{selected:path.startsWith('admin/')}"
           @click="follow($event,'admin/users')">用户管理</a>

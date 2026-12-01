@@ -34,9 +34,11 @@ function syncLocation() {
   const path = location.pathname.replace(/^\/|\/$/g, '')
   if (link) show(link.purpose === 'reset' ? 'reset-password' : 'register',true)
   else if (protectedPath(path)) {
-    const query = path.startsWith('admin/') || path === 'my/groups' ? location.search : ''
-    if (session.value) show(path,true,query)
-    else show('login',true,'','/'+path+query)
+    const query = path.startsWith('admin/') || path === 'my/groups' || path.startsWith('platforms/compute') || path === 'platforms/agents/history' ? location.search : ''
+    const legacy = new URLSearchParams(query)
+    const target = path === 'platforms/compute' && (legacy.has('job') || legacy.has('page')) ? path+'/jobs' : path
+    if (session.value) show(target,true,query)
+    else show('login',true,'','/'+target+query)
   } else if (path === 'forgot-password' || path === 'reset-password') show(path,true)
   else if (session.value) show(defaultPage,true)
   else show(path === 'register' ? path : 'login',true)

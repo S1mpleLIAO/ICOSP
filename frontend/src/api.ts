@@ -24,8 +24,9 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(path: string, method = 'GET', data?: unknown, token?: string): Promise<T> {
-  const headers = new Headers({ Accept: 'application/json' })
+export async function request<T>(path: string, method = 'GET', data?: unknown, token?: string, extraHeaders?: HeadersInit): Promise<T> {
+  const headers = new Headers(extraHeaders)
+  headers.set('Accept','application/json')
   if (data !== undefined) headers.set('Content-Type', 'application/json')
   if (token) headers.set('Authorization', 'Bearer ' + token)
   let response: Response
@@ -71,4 +72,13 @@ export function consumeChallenge(): {purpose: 'register' | 'reset'; token: strin
   const token = new URLSearchParams(match[2]).get('token') || ''
   history.replaceState(history.state, '', location.pathname + location.search)
   return {purpose: match[1] as 'register' | 'reset', token}
+}
+
+export function newKey() {
+  // getRandomValues also works on the development server's HTTP LAN origin.
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 15) | 64
+  bytes[8] = (bytes[8] & 63) | 128
+  const hex = Array.from(bytes,b => b.toString(16).padStart(2,'0')).join('')
+  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-')
 }
