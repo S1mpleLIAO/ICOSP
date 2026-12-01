@@ -2,8 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElButton } from 'element-plus'
 import Field from './Field.vue'
-import BrandMark from './BrandMark.vue'
-import SiliconStack from './SiliconStack.vue'
+import AuthShell from './AuthShell.vue'
 import { ApiError, request, type Session } from './api'
 
 const props = defineProps<{ page: 'login' | 'register'; challenge: string; notice: string; hasSession: boolean; identifier: string }>()
@@ -99,20 +98,7 @@ async function submit() {
 </script>
 
 <template>
-  <div class="auth-page" :class="{ 'registration-page': page === 'register' }">
-    <header class="masthead">
-      <div class="brand-stack"><div class="wordmark"><BrandMark/> ICOSP</div><span>账户中心</span></div>
-    </header>
-    <main class="auth-layout">
-      <aside class="identity-panel" aria-label="智算运营调度系统">
-        <div class="identity-content">
-          <p class="product-title">智算运营<span>调度系统</span></p>
-          <p class="english-title" lang="en">Intelligent Computing Operations<br>&amp; Scheduling Platform</p>
-        </div>
-        <SiliconStack/>
-      </aside>
-      <section class="auth-surface glass">
-        <div class="auth-inner">
+  <AuthShell>
         <div v-if="mode === 'sent' || mode === 'created'" class="result-symbol" aria-hidden="true">{{ mode === 'sent' ? '✉' : '✓' }}</div>
         <h1 ref="titleRef" tabindex="-1">{{ screen[0] }}</h1>
         <p v-if="mode === 'sent'" class="lead">若 <strong>{{ form.email.trim() }}</strong> 可以注册，你将收到一封验证邮件。请打开邮件中的链接继续。</p>
@@ -139,6 +125,7 @@ async function submit() {
               <Field name="password" label="密码" type="password" v-model="form.password" required autocomplete="new-password" hint="15 至 128 个字符" :error="errors.password"/>
             </template>
           </fieldset>
+          <div v-if="mode === 'login'" class="recovery-link"><a class="text-button" href="/forgot-password">忘记密码？</a></div>
           <ElButton native-type="submit" type="primary" class="primary wide" :loading="busy">{{ screen[2] }}</ElButton>
         </form>
         <div v-if="mode === 'login'" class="registration-entry">
@@ -150,8 +137,5 @@ async function submit() {
           <template v-else>已有账户？ <a href="/login" class="text-button" @click="follow($event, 'login')">返回登录</a></template>
           <template v-if="mode === 'register'"> · <button type="button" class="text-button" :disabled="busy" @click="navigate('request')">重新获取链接</button></template>
         </div>
-      </div>
-    </section>
-    </main>
-  </div>
+  </AuthShell>
 </template>

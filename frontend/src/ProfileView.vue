@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElButton, ElDialog } from 'element-plus'
-import BrandMark from './BrandMark.vue'
+import ChangePassword from './ChangePassword.vue'
 import Field from './Field.vue'
 import { ApiError, request, type Profile, type Session } from './api'
 
-const props = defineProps<{ session: Session }>()
-const emit = defineEmits<{ ended: [message?: string] }>()
+const props = defineProps<{ session: Session; initialProfile: Profile }>()
+const emit = defineEmits<{ ended: [message?: string]; updated: [value: Profile] }>()
 const fields = [
   { key: 'display_name', label: '昵称', max: 80, complete: 'nickname' },
   { key: 'full_name', label: '姓名', max: 80, complete: 'name' },
@@ -15,7 +15,7 @@ const fields = [
   { key: 'department', label: '部门', max: 128, complete: 'off' },
 ] as const
 type Key = typeof fields[number]['key']
-const profile = ref<Profile>()
+const profile = ref<Profile>(props.initialProfile)
 const draft = reactive<Record<Key, string>>({ display_name: '', full_name: '', phone: '', organization: '', department: '' })
 const editing = ref(false)
 const conflict = ref(false)
@@ -24,7 +24,7 @@ const busy = ref(false)
 const feedback = ref('')
 const failed = ref(false)
 const errors = ref<Partial<Record<Key, string>>>({})
-const confirmAction = ref<'cancel' | 'logout' | null>(null)
+const confirmAction = ref<'cancel' | 'leave' | null>(null)
 const editButton = ref<{ ref?: HTMLElement }>()
 let active = true
 const changes = computed(() => fields.filter(({key}) => profile.value && draft[key].trim() !== (profile.value[key] ?? '')))
@@ -53,6 +53,7 @@ async function loadProfile(keepDraft = false) {
     const latest = await fetchProfile()
     if (!active) return
     profile.value = latest
+    emit('updated', latest)
     fillDraft(latest)
     for (const [key, value] of unsaved) draft[key] = value
     conflict.value = false
@@ -96,6 +97,7 @@ async function save() {
     const latest = await fetchProfile()
     if (!active) return
     profile.value = latest
+    emit('updated', latest)
     fillDraft(latest)
     refreshNeeded.value = false
     report('个人资料已保存。')
@@ -112,41 +114,36 @@ async function save() {
     } else handleError(e)
   } finally { busy.value = false }
 }
-async function logout() {
+let pendingLeave: (() => void) | undefined
+function beforeLeave(proceed: () => void) {
   if (busy.value) return
-  busy.value = true
-  try {
-    await request('/auth/sessions/current', 'DELETE', undefined, props.session.access_token)
-    if (active) emit('ended')
-  } catch (e) { if (active) handleError(e) }
-  finally { busy.value = false }
+  if (!dirty.value) { proceed(); return }
+  pendingLeave = proceed
+  confirmAction.value = 'leave'
 }
-function act(action: 'cancel' | 'logout') {
-  if (dirty.value) confirmAction.value = action
-  else if (action === 'logout') logout()
+function cancelEdit() {
+  if (dirty.value) confirmAction.value = 'cancel'
   else finishEditing()
 }
 function discard() {
-  const action = confirmAction.value
+  const proceed = confirmAction.value === 'leave' ? pendingLeave : undefined
   confirmAction.value = null
-  if (action === 'logout') logout()
-  else finishEditing()
+  pendingLeave = undefined
+  finishEditing()
+  proceed?.()
 }
+defineExpose({beforeLeave, isDirty: () => dirty.value})
 function guardUnload(event: BeforeUnloadEvent) {
   if (dirty.value) { event.preventDefault(); event.returnValue = '' }
 }
-onMounted(() => { loadProfile(); window.addEventListener('beforeunload', guardUnload) })
+onMounted(() => { fillDraft(profile.value); window.addEventListener('beforeunload', guardUnload) })
 onBeforeUnmount(() => { active = false; window.removeEventListener('beforeunload', guardUnload) })
 </script>
 
 <template>
-  <div class="workspace">
-    <header class="topbar">
-      <div class="brand-stack"><div class="wordmark"><BrandMark/> ICOSP</div><span>智算运营调度系统</span></div>
-      <button type="button" class="signout" :disabled="busy" @click="act('logout')">退出登录</button>
-    </header>
+  <div>
     <main class="profile-main">
-      <h1>个人资料</h1>
+      <h1>个人管理</h1>
       <p class="lead">查看账户信息，维护你的姓名、联系方式和所属单位。</p>
       <div v-if="feedback" class="notice" :class="{ negative: failed }" :role="failed ? 'alert' : 'status'">
         {{ feedback }}
@@ -163,6 +160,7 @@ onBeforeUnmount(() => { active = false; window.removeEventListener('beforeunload
             <dt>用户 ID</dt><dd class="mono">{{ profile.user_id }}</dd>
             <template v-if="profile.avatar_ref"><dt>头像引用</dt><dd>{{ profile.avatar_ref }}</dd></template>
           </dl>
+          <ChangePassword :token="session.access_token" @ended="emit('ended', $event)"/>
         </aside>
         <section class="details-card">
           <div class="card-heading"><h2>{{ editing ? '编辑基本资料' : '基本资料' }}</h2>
@@ -177,7 +175,7 @@ onBeforeUnmount(() => { active = false; window.removeEventListener('beforeunload
               </div>
             </fieldset>
             <div class="actions">
-              <ElButton :disabled="busy" @click="act('cancel')">取消</ElButton>
+              <ElButton :disabled="busy" @click="cancelEdit">取消</ElButton>
               <ElButton type="primary" native-type="submit" :loading="busy" :disabled="!dirty || conflict">保存修改</ElButton>
             </div>
           </form>
@@ -193,7 +191,7 @@ onBeforeUnmount(() => { active = false; window.removeEventListener('beforeunload
       当前对个人资料的修改尚未保存。
       <template #footer>
         <ElButton autofocus @click="confirmAction = null">继续编辑</ElButton>
-        <ElButton @click="discard">{{ confirmAction === 'logout' ? '放弃修改并退出' : '放弃修改' }}</ElButton>
+        <ElButton @click="discard">{{ confirmAction === 'leave' ? '放弃修改并离开' : '放弃修改' }}</ElButton>
       </template>
     </ElDialog>
   </div>

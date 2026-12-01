@@ -1,6 +1,6 @@
 # ICOSP · 智算运营调度系统
 
-Intelligent Computing Operations & Scheduling Platform。第一批交付用户中心，包含邮箱注册、用户名或邮箱登录、单设备退出和本人资料编辑。
+Intelligent Computing Operations & Scheduling Platform。用户中心支持邮箱注册、登录、本人资料、修改及找回密码。普通用户可从账户菜单申请加入或新建用户组，管理员在「用户管理」维护账号、成员关系并审核申请。
 
 ## 访问开发环境
 
@@ -17,7 +17,7 @@ Intelligent Computing Operations & Scheduling Platform。第一批交付用户�
 | backend/icosp/core | 数据库连接、业务错误、SMTP 投递 |
 | backend/icosp/modules/identity | 用户、凭据、注册验证、会话和个人资料 |
 | backend/icosp/modules | 另设 assets、compute、agent_gateway、workflow、aigc、agents、robotics、operations 业务目录，供后续批次实现 |
-| backend/migrations | Alembic 迁移；0001_identity 建用户、凭据、资料、验证凭证、会话及限流表 |
+| backend/migrations | Alembic 迁移；0001_identity 建立身份基础，0002_platform_admin 增加平台角色，0003_user_groups 增加用户组和成员关系，0004_group_requests 记录申请与审核 |
 | backend/tests | 通过 Web 入口测试身份接口，验证真实数据库和收件箱 |
 | deploy | 服务定义、启动脚本和配置样例。服务器实际配置集中在 /research/ICOSP/config |
 
@@ -43,7 +43,7 @@ systemctl restart icosp-api
 systemctl is-active icosp-api icosp-web icosp-mail
 curl -fsS http://127.0.0.1:18080/api/v1/health
 . /research/ICOSP/config/mailbox-admin.env
-ICOSP_RUN_LIVE_TESTS=1 python -m pytest -q backend/tests/test_identity_live.py
+ICOSP_RUN_LIVE_TESTS=1 python -m pytest -q backend/tests
 ~~~
 
 验收用例创建独立测试账号，只清理该轮的账号、注册挑战和邮件。限流窗口自然过期。通过 journalctl -u icosp-api 查看服务日志。现场连接串、数据库密码文件和收件箱凭据保存在仓库外。
@@ -57,3 +57,18 @@ python -m icosp.modules.identity.provision_admin <username>
 ~~~
 
 该命令在一个事务中创建账号、口令哈希、资料和角色授权；遇到已有用户名会退出。此类账号用用户名登录，邮箱可为空。普通注册账号的邮箱仍需验证。GET /api/v1/admin/user-center/summary 返回平台用户统计，每次请求都会核实当前会话及有效的平台级角色。
+
+
+## 用户与用户组
+
+管理员可按用户名、昵称或邮箱查询账号，启用或停用用户。停用会撤销现有会话和找回凭据，重新启用后可使用原密码重新登录。管理员可创建用户组、改名、查看及增删成员。用户可以暂未分组，也可属于多个组。组名在平台内唯一。组内成员关系不授予平台管理权限，移出组不会停用账号。
+
+已登录用户可以验证当前密码后改密。忘记密码时，可以用已验证邮箱获取重置链接。密码变更会使该账号的所有本地会话失效。仅用用户名开设的管理员可凭当前密码改密。开发环境的找回邮件和注册邮件在同一开发收件箱内查看。
+
+## 平台入口与用户组申请
+
+登录后默认进入算力调度。全局平台切换器提供算力调度、AIGC 创作、智能体和具身智能四个独立页面，地址分别为 /platforms/compute、/platforms/aigc、/platforms/agents 和 /platforms/robotics。当前页面提供各自的功能导览，可选择模块查看输入、输出和处理过程。
+
+右上角账户菜单以登录用户名标识当前账号。从「我的用户组」可浏览组目录、申请加入已有组或提交新组名称，并查看本人的申请结果。组目录对普通用户仅展示组名和本人的成员或申请状态。
+
+管理员在「用户管理」下切换用户目录、用户组管理和申请审核。通过加入申请后添加成员；通过新建申请会同时建立用户组并加入申请人。驳回需说明理由，申请人可查看。一个用户可以加入多个组，审核通过后仍沿用原有平台角色。

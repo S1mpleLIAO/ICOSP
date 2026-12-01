@@ -1,7 +1,8 @@
 """Validated requests for local accounts and personal profiles."""
 import re
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from icosp.core.errors import ApiError
 
@@ -30,6 +31,15 @@ COMMON_PASSWORDS = {
 }
 
 
+def reject_common_password(value: str, info: ValidationInfo) -> str:
+    if value.casefold() in COMMON_PASSWORDS or len(set(value)) == 1:
+        raise ApiError(400, "INVALID_FIELD", "请避开常用密码", info.field_name)
+    return value
+
+
+NewPassword = Annotated[str, Field(min_length=15, max_length=128), AfterValidator(reject_common_password)]
+
+
 class RegistrationRequest(Input):
     email: str = Field(max_length=512)
 
@@ -48,7 +58,7 @@ class RegistrationRequest(Input):
 class Registration(Input):
     challenge_token: str = Field(min_length=1, max_length=512)
     username: str = Field(min_length=3, max_length=32)
-    password: str = Field(min_length=15, max_length=128)
+    password: NewPassword
     display_name: str = Field(min_length=1, max_length=80)
 
     @field_validator("username")
@@ -57,13 +67,6 @@ class Registration(Input):
         if not USERNAME.fullmatch(value):
             raise ApiError(400, "INVALID_FIELD", "用户名须为 3–32 位 ASCII 字母、数字或下划线", "username")
         return value.lower()
-
-    @field_validator("password")
-    @classmethod
-    def reject_common_password(cls, value: str) -> str:
-        if value.casefold() in COMMON_PASSWORDS or len(set(value)) == 1:
-            raise ApiError(400, "INVALID_FIELD", "请避开常用密码", "password")
-        return value
 
     @field_validator("display_name")
     @classmethod
@@ -94,3 +97,14 @@ class ProfilePatch(Input):
         if "display_name" in self.model_fields_set and not (self.display_name or "").strip():
             raise ApiError(400, "INVALID_FIELD", "昵称不能为空", "display_name")
         return self
+
+
+class PasswordChange(Input):
+    current_password: str = Field(min_length=1, max_length=128,
+                                  validation_alias=AliasChoices("current_password", "old_password"))
+    new_password: NewPassword
+
+
+class PasswordReset(Input):
+    challenge_token: str = Field(min_length=1, max_length=512)
+    new_password: NewPassword

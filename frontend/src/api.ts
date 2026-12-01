@@ -5,6 +5,7 @@ export interface Session {
 }
 
 export interface Profile {
+  username: string
   user_id: string
   verified_email: string | null
   is_superadmin: boolean
@@ -64,9 +65,10 @@ export function readSession(): Session | null {
   return null
 }
 
-export function consumeChallenge(): string {
-  if (!location.hash.startsWith('#register?')) return ''
-  const token = new URLSearchParams(location.hash.slice(location.hash.indexOf('?') + 1)).get('token') || ''
+export function consumeChallenge(): {purpose: 'register' | 'reset'; token: string} | null {
+  const match = location.hash.match(/^#(register|reset)\?(.*)$/)
+  if (!match) return null
+  const token = new URLSearchParams(match[2]).get('token') || ''
   history.replaceState(history.state, '', location.pathname + location.search)
-  return token
+  return {purpose: match[1] as 'register' | 'reset', token}
 }
