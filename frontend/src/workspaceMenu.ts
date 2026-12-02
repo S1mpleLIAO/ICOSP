@@ -32,7 +32,8 @@ function platformGroups(id: PlatformId, admin: boolean): WorkspaceGroup[] {
         [base + '/gateway', base + '/history', base + '/admin/gateway'].includes(page.path) && (!page.admin || admin)) },
     ]
   }
-  return [{ name: '功能导览', items: catalog[id].capabilities.map((entry, index) => ({
+  const creative = id === 'aigc' ? [{ name: '创作', items: [{path: base, name: '文生视频', icon: 'grid'}] }] : []
+  return [...creative, { name: '功能导览', items: catalog[id].capabilities.map((entry, index) => ({
     path: base + '?section=' + (index + 1), name: entry.name, icon: 'grid',
   })) }]
 }
@@ -53,6 +54,7 @@ export function guideSection(path: string, search: string): number | undefined {
   const id = path === 'platforms/aigc' ? 'aigc' : path === 'platforms/robotics' ? 'robotics' : undefined
   if (!id) return
   const raw = new URLSearchParams(search).get('section') ?? ''
+  if (id === 'aigc' && !raw) return
   const section = Number(raw)
   return /^[1-9]\d*$/.test(raw) && section <= catalog[id].capabilities.length ? section : 1
 }
@@ -61,7 +63,7 @@ export function menuActive(current: string, target: string): boolean {
   const [path, search = ''] = current.split('?')
   const [destination, query] = target.split('?')
   if (query) return path === destination && guideSection(path, search) === Number(new URLSearchParams(query).get('section'))
-  if (path === destination) return true
+  if (path === destination) return path !== 'platforms/aigc' || !guideSection(path, search)
   const editor = appEditorRoute(path)
   if (editor) return target === (editor.kind === 'agent' ? agentHome : workflowHome)
   if (knowledgeRoute(path)) return target === knowledgeHome

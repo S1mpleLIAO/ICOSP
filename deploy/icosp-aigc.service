@@ -1,0 +1,23 @@
+[Unit]
+Description=ICOSP video generation worker
+After=network-online.target
+[Service]
+User=icosp-worker
+Group=icosp-run
+WorkingDirectory=/research/ICOSP/repo/backend
+Environment=PYTHONDONTWRITEBYTECODE=1
+LoadCredential=db-env:/research/ICOSP/config/db-env.sh
+LoadCredential=pgpass:/research/ICOSP/config/icosp-17.pgpass
+LoadCredential=shanju-key:/research/ICOSP/config/aigctestapi.env
+LoadCredential=network:/research/ICOSP/config/dev-proxy.sh
+ExecStart=/bin/sh -c '. "$CREDENTIALS_DIRECTORY/network"; exec /research/ICOSP/repo/deploy/project-python -m icosp.modules.aigc.worker'
+Restart=on-failure
+RestartSec=3
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/research/ICOSP/data/aigc-video
+[Install]
+WantedBy=multi-user.target
