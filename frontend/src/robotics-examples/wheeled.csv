@@ -1,0 +1,14 @@
+kind,name,parent,axis,lower,upper,value,unit,definition
+frame,base,,,,,,,底盘几何中心为原点；+X 向前；+Y 向左；+Z 向上
+dimension,length,,,,,0.60,m,沿 X 方向的底盘长度
+dimension,width,,,,,0.40,m,沿 Y 方向的底盘宽度（不含车轮）
+dimension,height,,,,,0.16,m,沿 Z 方向的底盘高度
+dimension,wheel_radius,,,,,0.10,m,四个车轮的半径
+dimension,wheelbase,,,,,0.42,m,前轴与后轴的轮心距
+dimension,track,,,,,0.48,m,左右车轮的轮心距
+dimension,mass,,,,,12,kg,底盘质量（不含四个车轮）
+dimension,wheel_mass,,,,,0.8,kg,每个车轮的质量
+joint,front_left_wheel,base,Y,,,,rad,左前轮轴；可连续转动
+joint,front_right_wheel,base,Y,,,,rad,右前轮轴；可连续转动
+joint,rear_left_wheel,base,Y,,,,rad,左后轮轴；可连续转动
+joint,rear_right_wheel,base,Y,,,,rad,右后轮轴；可连续转动

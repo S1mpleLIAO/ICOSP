@@ -10,3 +10,7 @@ httpx
 cryptography
 python-multipart
 Pillow
+numpy
+mujoco
+onnx
+onnxruntime

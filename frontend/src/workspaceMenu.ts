@@ -1,6 +1,6 @@
 import {
   agentHome, agentPages, appEditorRoute, computeMenu, integrationTabs, integrationsHome,
-  knowledgeHome, knowledgeRoute, management, platformFor, platforms, workflowHome,
+  knowledgeHome, knowledgeRoute, management, platformFor, platforms, roboticsPages, workflowHome,
 } from './navigation'
 import { platforms as catalog, type PlatformId } from './platformCatalog'
 
@@ -24,6 +24,10 @@ export const managementArea: WorkspaceArea = {
 function platformGroups(id: PlatformId, admin: boolean): WorkspaceGroup[] {
   const base = 'platforms/' + id
   if (id === 'compute') return computeMenu.filter(group => admin || !group.admin)
+  if (id === 'robotics') return [
+    {name: '仿真与资产', items: roboticsPages.slice(0, 4)},
+    {name: '学习与规划', items: roboticsPages.slice(4)},
+  ]
   if (id === 'agents') {
     return [
       { name: '工作台', items: agentPages.filter(page => [agentHome, workflowHome, knowledgeHome].includes(page.path)) },
@@ -54,7 +58,7 @@ export function guideSection(path: string, search: string): number | undefined {
   const id = path === 'platforms/aigc' ? 'aigc' : path === 'platforms/robotics' ? 'robotics' : undefined
   if (!id) return
   const raw = new URLSearchParams(search).get('section') ?? ''
-  if (id === 'aigc' && !raw) return
+  if (!raw) return
   const section = Number(raw)
   return /^[1-9]\d*$/.test(raw) && section <= catalog[id].capabilities.length ? section : 1
 }

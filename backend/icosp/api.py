@@ -8,6 +8,11 @@ from starlette.exceptions import HTTPException
 
 from icosp.core.db import engine
 from icosp.core.errors import ApiError, success
+from icosp.modules.robotics.flash import router as robotics_flash
+from icosp.modules.robotics.wheels import router as robotics_wheels
+from icosp.modules.robotics.bodies import router as robotics_bodies
+from icosp.modules.robotics.router import router as robotics_router
+from icosp.modules.robotics.viewer import router as robotics_viewer
 from icosp.modules.aigc.router import router as aigc_router
 from icosp.modules.agent_gateway.router import router as gateway_router
 from icosp.modules.agents.knowledge.router import router as knowledge_router
@@ -27,6 +32,11 @@ from icosp.modules.identity.password_routes import router as password_router
 from icosp.modules.identity.router import router as identity_router
 
 app = FastAPI(title="ICOSP", version="0.1.0")
+app.include_router(robotics_flash, prefix="/api/v1")
+app.include_router(robotics_wheels, prefix="/api/v1")
+app.include_router(robotics_bodies, prefix="/api/v1")
+app.include_router(robotics_router, prefix="/api/v1")
+app.include_router(robotics_viewer, prefix="/api/v1")
 app.include_router(aigc_router, prefix="/api/v1")
 app.include_router(identity_router, prefix="/api/v1")
 app.include_router(compute_router, prefix="/api/v1")

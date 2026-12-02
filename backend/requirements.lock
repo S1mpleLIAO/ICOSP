@@ -34,3 +34,16 @@ typing-extensions==4.16.0
 typing-inspection==0.4.5
 uvicorn==0.55.0
 pillow==13.0.0
+flatbuffers==25.12.19
+glfw==2.11.0
+ml_dtypes==0.7.0
+mujoco==4.1.0
+mujoco-core==4.1.0
+mujoco-studio==4.1.0
+mujoco-studio-wasm==4.1.0
+numpy==2.5.5
+onnx==1.23.2
+onnxruntime==1.32.0
+protobuf==7.36.2
+pyopengl==3.1.10
+websockets==17.4

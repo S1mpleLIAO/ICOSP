@@ -34,13 +34,21 @@ function show(page: string, replace = false, query = '', returnTo = '') {
 function syncLocation() {
   const link = consumeChallenge()
   challenge.value = link?.token || ''
-  const path = canonicalPath(location.pathname.replace(/^\/|\/$/g, ''))
+  let path = canonicalPath(location.pathname.replace(/^\/|\/$/g, ''))
+  if (path === 'platforms/robotics' && new URLSearchParams(location.search).has('section')) {
+    const legacy = guideSection(path, location.search) || 1
+    const suffix = ['bodies','worlds','bodies','','training','planning'][legacy - 1]
+    if (suffix) path += '/' + suffix
+    history.replaceState(history.state, '', '/' + path)
+  }
   if (link) show(link.purpose === 'reset' ? 'reset-password' : 'register',true)
   else if (protectedPath(path)) {
     const hasPageQuery = path.startsWith('admin/') || path === 'my/groups' || path.startsWith('platforms/compute') ||
       path === 'platforms/agents/history' || path === agentHome || path === workflowHome || appEditorRoute(path)
     const opensToolForm = integrationTab(path)?.startsWith('tools/') && new URLSearchParams(location.search).get('new') === '1'
     let query = hasPageQuery ? location.search : ''
+    const bodyId = new URLSearchParams(location.search).get('body')
+    if (path === 'platforms/robotics' && bodyId && /^[0-9a-f]{32}$/.test(bodyId)) query = '?body=' + bodyId
     const capability = guideSection(path, location.search)
     if (capability && new URLSearchParams(location.search).has('section')) query = '?section=' + capability
     if (opensToolForm) query = '?new=1'

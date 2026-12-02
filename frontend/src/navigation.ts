@@ -14,6 +14,16 @@ export const computeMenu = [
   ] },
 ]
 export const computePages = computeMenu.flatMap(group => group.items)
+export const roboticsHome = 'platforms/robotics'
+export const roboticsSections = {
+  studio: '仿真工作台', bodies: '机器人本体与快速建模', worlds: '环境与世界实例',
+  assets: '动作与策略库', training: '控制训练与微调', planning: '环境认知与任务规划',
+} as const
+export type RoboticsPage = keyof typeof roboticsSections
+export const roboticsPages = (Object.keys(roboticsSections) as RoboticsPage[]).map(key => ({
+  key, path: key === 'studio' ? roboticsHome : roboticsHome + '/' + key, name: roboticsSections[key],
+}))
+export function roboticsRoute(path: string) { return roboticsPages.find(page => page.path === path) }
 export const agentHome = 'platforms/agents'
 export const knowledgeHome = agentHome + '/knowledge'
 export const workflowHome = agentHome + '/workflows'
@@ -69,7 +79,7 @@ export const management = [
 ] as const
 export function platformFor(path: string) {
   return platforms.find(item => path === 'platforms/' + item.key || (item.key === 'compute' && computePages.some(page => page.path === path))
-    || (item.key === 'agents' && (agentPages.some(page => page.path === path) || !!appEditorRoute(path) || !!knowledgeRoute(path))))
+    || (item.key === 'robotics' && !!roboticsRoute(path)) || (item.key === 'agents' && (agentPages.some(page => page.path === path) || !!appEditorRoute(path) || !!knowledgeRoute(path))))
 }
 export function protectedPath(path: string) {
   return path === 'profile' || path === 'my/groups' || !!platformFor(path)
@@ -78,7 +88,7 @@ export function protectedPath(path: string) {
 export function pageTitle(path: string) {
   const knowledge = knowledgeRoute(path)
   if (knowledge) return { list: '知识库', new: '创建知识库', add: '添加文档', detail: '知识库详情' }[knowledge.view]
-  return appEditorRoute(path)?.title || agentPages.find(item => item.path === path)?.name || computePages.find(item => item.path === path)?.name || platformFor(path)?.name || management.find(item => item.path === path)?.name
+  return roboticsRoute(path)?.name || appEditorRoute(path)?.title || agentPages.find(item => item.path === path)?.name || computePages.find(item => item.path === path)?.name || platformFor(path)?.name || management.find(item => item.path === path)?.name
     || ({ profile:'个人管理', 'my/groups':'我的用户组', login:'登录账户', register:'注册账户',
       'forgot-password':'找回密码', 'reset-password':'重置密码' } as Record<string,string>)[path] || '用户组详情'
 }

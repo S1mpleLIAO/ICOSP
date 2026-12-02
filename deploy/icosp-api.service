@@ -8,6 +8,8 @@ WorkingDirectory=/research/ICOSP/repo/backend
 Environment=PYTHONDONTWRITEBYTECODE=1
 EnvironmentFile=/research/ICOSP/config/api.env
 EnvironmentFile=/research/ICOSP/config/models.env
+EnvironmentFile=-/research/ICOSP/config/deepseek-network.env
+LoadCredential=deepseek.env:/research/ICOSP/config/deepseekapi.env
 LoadCredential=bgem3.env:/research/ICOSP/config/bgem3.env
 BindReadOnlyPaths=-/research/ICOSP/config/agent-tools:/run/icosp-agent-tools
 LoadCredential=model-key:/research/ICOSP/config/model-key
