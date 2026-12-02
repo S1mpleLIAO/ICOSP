@@ -6,18 +6,19 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
+from compute_pg import compute_schema
 from icosp.modules.compute import worker
 
 pytestmark = pytest.mark.skipif(os.getenv("ICOSP_RUN_LIVE_TESTS") != "1", reason="requires ICOSP PostgreSQL")
 
 
 @pytest.fixture
-def db():
+def db(compute_schema):
     with psycopg.connect(autocommit=True, row_factory=dict_row, connect_timeout=5) as conn:
         target = conn.execute("SELECT current_database() AS db,current_user AS role,inet_server_port() AS port").fetchone()
         assert target == {"db": "icosp", "role": "icosp", "port": 55435}
         for table in ("compute_pool", "compute_job", "job_log_chunk"):
-            conn.execute(f"CREATE TEMP TABLE {table} (LIKE public.{table} INCLUDING ALL)")
+            conn.execute(f"CREATE TEMP TABLE {table} (LIKE {compute_schema[0]}.{table} INCLUDING ALL)")
         conn.execute("SET search_path TO pg_temp")
         conn.execute("INSERT INTO compute_pool VALUES ('local','测试池',2,512,true)")
         conn.execute("""
@@ -142,7 +143,7 @@ def test_container_commit_gap_restart_and_removal(db, monkeypatch):
     assert worker.reconcile_containers(db) and calls.count("stop") == 2
 
 
-def test_two_connections_compete_for_last_cpu(db):
+def test_two_connections_compete_for_last_cpu(db, compute_schema):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
     from uuid import uuid4
@@ -151,7 +152,7 @@ def test_two_connections_compete_for_last_cpu(db):
     db.execute(f"CREATE SCHEMA {schema}")
     try:
         for table in ("compute_pool", "compute_job", "job_log_chunk"):
-            db.execute(f"CREATE TABLE {schema}.{table} (LIKE public.{table} INCLUDING ALL)")
+            db.execute(f"CREATE TABLE {schema}.{table} (LIKE {compute_schema[0]}.{table} INCLUDING ALL)")
         db.execute(f"SET search_path TO {schema},pg_temp")
         db.execute("INSERT INTO compute_pool VALUES ('local','竞争池',1,128,true)")
         enqueue(db, "first", 1)

@@ -10,13 +10,20 @@ from sqlalchemy import text
 from icosp.core.db import engine
 from icosp.modules.compute.catalog import CatalogText, router as catalog_router
 from icosp.core.errors import ApiError, success
+from icosp.modules.compute.lifecycle import CONTAINER_IMAGE, LEASE_LIMIT, batch_timeout_seconds, lookup_job, owned_jobs_page
 from icosp.modules.identity.auth import current_session
 
 
 router = APIRouter()
 router.include_router(catalog_router)
-JOB_FIELDS = """id,name,kind,input_limit AS "limit",state,executor,
-                created_at,started_at,ended_at,result,error,pool_id,spec_id,spec_name,cpu,memory_mb,template,stop_requested"""
+
+
+class ExpectedSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    cpu: int = Field(ge=1, le=4096)
+    memory_mb: int = Field(ge=32, le=16777216)
+    name: CatalogText = Field(min_length=1, max_length=80)
+    pool_id: CatalogText = Field(min_length=1, max_length=64)
 
 
 class JobSubmission(BaseModel):
@@ -24,8 +31,11 @@ class JobSubmission(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     kind: Literal["prime_count", "slurm", "container"]
     spec_id: CatalogText = Field(default="local-1c", min_length=1, max_length=64)
+    expected_spec: ExpectedSpec | None = None
     template: Literal["prime_count", "cpu_benchmark", "container"] = "prime_count"
     limit: int = Field(default=100000, ge=1000, le=5_000_000)
+    lease_unit: Literal["day", "month", "year"] | None = None
+    lease_value: int | None = None
 
     @model_validator(mode="after")
     def workload(self):
@@ -33,6 +43,12 @@ class JobSubmission(BaseModel):
             if "limit" in self.model_fields_set or ("template" in self.model_fields_set and self.template != "container"):
                 raise ValueError("容器使用固定运行镜像")
             self.template = "container"
+            if not {"lease_unit", "lease_value"}.intersection(self.model_fields_set):
+                self.lease_unit, self.lease_value = "day", 1
+            if self.lease_unit is None or self.lease_value is None or not 1 <= self.lease_value <= LEASE_LIMIT[self.lease_unit]:
+                raise ValueError("请选择有效使用期限：1–30 天、1–12 个月或 1–3 年")
+        elif {"lease_unit", "lease_value"}.intersection(self.model_fields_set):
+            raise ValueError("只有容器实例可指定使用期限")
         elif self.template == "container" or (self.kind == "prime_count" and self.template != "prime_count"):
             raise ValueError("作业模板不匹配")
         if self.kind != "prime_count" and "spec_id" not in self.model_fields_set:
@@ -48,69 +64,124 @@ class JobSubmission(BaseModel):
         return name
 
 
-def lookup_job(conn, owner_id, job_id):
-    job = conn.execute(text(f"""
-        SELECT {JOB_FIELDS} FROM compute_job WHERE id=:id AND owner_id=:owner
-    """), {"id": job_id, "owner": owner_id}).mappings().one_or_none()
-    if job is None:
-        raise ApiError(404, "JOB_NOT_FOUND", "作业不存在")
-    return dict(job)
+class Replacement(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    spec_id: CatalogText = Field(min_length=1, max_length=64)
+    expected_spec: ExpectedSpec | None = None
+
+
+SubmissionKey = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)]
+
+
+def lock_owner(conn, request, key):
+    if not key.strip() or any(ord(c) < 32 or ord(c) == 127 for c in key):
+        raise ApiError(400, "INVALID_FIELD", "请提供有效的提交键", "Idempotency-Key")
+    owner = current_session(conn, request)["user_id"]
+    conn.execute(text("SELECT id FROM platform_user WHERE id=:id FOR NO KEY UPDATE"), {"id": owner})
+    current_session(conn, request)
+    return owner
+
+
+def existing_submission(conn, owner, key):
+    return conn.execute(text("""
+        SELECT id FROM compute_job WHERE owner_id=:owner AND submit_key=:key
+    """), {"owner": owner, "key": key}).scalar_one_or_none()
+
+
+def idempotency_conflict():
+    return ApiError(409, "IDEMPOTENCY_CONFLICT", "该提交键已用于其他作业参数")
+
+
+def available_spec(conn, spec_id, expected):
+    # Match the worker and catalog lock order: pool first, then the offering/job.
+    pool = conn.execute(text("""
+        SELECT p.id,p.name FROM compute_pool p WHERE p.enabled AND NOT p.draining
+          AND p.id=(SELECT pool_id FROM compute_spec WHERE id=:spec_id) FOR SHARE
+    """), {"spec_id": spec_id}).mappings().one_or_none()
+    if pool:
+        spec = conn.execute(text("""
+            SELECT * FROM compute_spec WHERE id=:id AND pool_id=:pool AND enabled FOR SHARE
+        """), {"id": spec_id, "pool": pool["id"]}).mappings().one_or_none()
+        if spec:
+            if expected and any(spec[field] != value for field, value in expected.model_dump().items()):
+                raise ApiError(409, "SPEC_CHANGED", "资源规格已更新，请刷新后重新确认")
+            return {**spec, "pool_name": pool["name"]}
+    raise ApiError(409, "SPEC_UNAVAILABLE", "该规格或资源池当前不接收新作业，请重新选择")
+
+
+def log_job(conn, job_id, message):
+    conn.execute(text("""
+        INSERT INTO job_log_chunk(job_id,sequence,stream,text)
+        SELECT CAST(:id AS varchar),coalesce(max(sequence),0)+1,'system',:message
+        FROM job_log_chunk WHERE job_id=:id
+    """), {"id": job_id, "message": message})
+
+
+def insert_job(conn, owner, key, spec, workload, replaces=None):
+    active = conn.execute(text("""
+        SELECT count(*) FROM compute_job WHERE owner_id=:owner AND state IN ('accepted','running')
+    """), {"owner": owner}).scalar_one()
+    if active >= 8:
+        raise ApiError(429, "QUOTA_EXCEEDED", "已有 8 个未结束作业（含释放中），请在作业结束后重试")
+    job_id = uuid4().hex
+    conn.execute(text("""
+        INSERT INTO compute_job (id,owner_id,submit_key,name,kind,input_limit,spec_id,spec_name,pool_id,pool_name,
+                                 cpu,memory_mb,template,lease_unit,lease_value,replaces_job_id,timeout_seconds,container_image)
+        VALUES (:id,:owner,:key,:name,:kind,:limit,:spec_id,:spec_name,:pool_id,:pool_name,
+                :cpu,:memory_mb,:template,:lease_unit,:lease_value,:replaces,:timeout,:image)
+    """), {**workload, "id": job_id, "owner": owner, "key": key, "spec_id": spec["id"],
+           "spec_name": spec["name"], "cpu": spec["cpu"], "memory_mb": spec["memory_mb"],
+           "pool_id": spec["pool_id"], "pool_name": spec["pool_name"], "replaces": replaces,
+           "timeout": None if workload["kind"] == "container" else batch_timeout_seconds(),
+           "image": CONTAINER_IMAGE if workload["kind"] == "container" else None})
+    log_job(conn, job_id, "已受理，等待资源池分配所选规格。")
+    return lookup_job(conn, owner, job_id)
 
 
 @router.post("/jobs", status_code=202)
-def submit_job(body: JobSubmission, request: Request, response: Response,
-               submit_key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)]):
-    if not submit_key.strip() or any(ord(c) < 32 or ord(c) == 127 for c in submit_key):
-        raise ApiError(400, "INVALID_FIELD", "请提供有效的提交键", "Idempotency-Key")
+def submit_job(body: JobSubmission, request: Request, response: Response, submit_key: SubmissionKey):
     with engine.begin() as conn:
-        owner = current_session(conn, request)["user_id"]
-        # Serialize submissions for this owner and recheck authentication after waiting.
-        conn.execute(text("SELECT id FROM platform_user WHERE id=:id FOR NO KEY UPDATE"), {"id": owner})
-        current_session(conn, request)
-        params = {"owner": owner, "key": submit_key}
-        existing = conn.execute(text(f"""
-            SELECT {JOB_FIELDS} FROM compute_job WHERE owner_id=:owner AND submit_key=:key
-        """), params).mappings().one_or_none()
-        if existing is not None:
-            if (existing["name"], existing["kind"], existing["limit"], existing["spec_id"], existing["template"]) != (body.name, body.kind, body.limit, body.spec_id, body.template):
-                raise ApiError(409, "IDEMPOTENCY_CONFLICT", "该提交键已用于其他作业参数")
+        owner = lock_owner(conn, request, submit_key)
+        existing = existing_submission(conn, owner, submit_key)
+        if existing:
+            job = lookup_job(conn, owner, existing)
+            fields = ("name", "kind", "limit", "spec_id", "template", "lease_unit", "lease_value")
+            # Containers submitted before leases existed can replay their original submission.
+            if job["kind"] == "container" and job["lease_unit"] is None and body.lease_unit == "day" and body.lease_value == 1:
+                fields = fields[:-2]
+            if job["replaces_job_id"] or any(job[k] != getattr(body, k) for k in fields):
+                raise idempotency_conflict()
             response.status_code = 200
-            return success(request, dict(existing))
-        active = conn.execute(text("""
-            SELECT count(*) FROM compute_job WHERE owner_id=:owner AND state IN ('accepted','running')
-        """), params).scalar_one()
-        if active >= 8:
-            raise ApiError(429, "QUOTA_EXCEEDED", "已有 8 个未结束作业，请在作业结束后重试")
-        # Every catalog writer takes the pool lock before touching its offerings.
-        pool = conn.execute(text("""
-            SELECT p.id FROM compute_pool p WHERE p.enabled AND p.id=(
-                SELECT pool_id FROM compute_spec WHERE id=:spec_id
-            ) FOR SHARE
-        """), {"spec_id": body.spec_id}).scalar_one_or_none()
-        spec = conn.execute(text("""
-            SELECT * FROM compute_spec WHERE id=:spec_id AND pool_id=:pool AND enabled FOR SHARE
-        """), {"spec_id": body.spec_id, "pool": pool}).mappings().one_or_none()
-        if spec is None:
-            raise ApiError(409, "SPEC_UNAVAILABLE", "该规格或资源池已停用，请重新选择")
-        params.update(id=uuid4().hex, name=body.name, kind=body.kind, input_limit=body.limit,
-                      spec_id=spec["id"], spec_name=spec["name"], pool_id=spec["pool_id"],
-                      cpu=spec["cpu"], memory_mb=spec["memory_mb"], template=body.template)
-        job = conn.execute(text(f"""
-            INSERT INTO compute_job (id,owner_id,submit_key,name,kind,input_limit,spec_id,spec_name,pool_id,cpu,memory_mb,template)
-            VALUES (:id,:owner,:key,:name,:kind,:input_limit,:spec_id,:spec_name,:pool_id,:cpu,:memory_mb,:template) RETURNING {JOB_FIELDS}
-        """), params).mappings().one()
-        conn.execute(text("""
-            INSERT INTO job_log_chunk (job_id,sequence,stream,text) VALUES (:id,1,'system','已受理，等待资源池分配所选规格。')
-        """), params)
-    return success(request, dict(job))
+        else:
+            spec = available_spec(conn, body.spec_id, body.expected_spec)
+            job = insert_job(conn, owner, submit_key, spec, body.model_dump())
+    return success(request, job)
 
 
-def owned_jobs_page(conn, owner, limit, offset=0):
-    rows = conn.execute(text(f"""
-        SELECT {JOB_FIELDS} FROM compute_job WHERE owner_id=:owner
-        ORDER BY created_at DESC,id DESC LIMIT :take OFFSET :skip
-    """), {"owner": owner, "take": limit, "skip": offset}).mappings()
-    return [dict(row) for row in rows]
+@router.post("/jobs/{job_id}/replace", status_code=202)
+def replace_job(job_id: str, body: Replacement, request: Request, response: Response, submit_key: SubmissionKey):
+    with engine.begin() as conn:
+        owner = lock_owner(conn, request, submit_key)
+        original = lookup_job(conn, owner, job_id)
+        existing = existing_submission(conn, owner, submit_key)
+        if existing:
+            job = lookup_job(conn, owner, existing)
+            if job["replaces_job_id"] != job_id or job["spec_id"] != body.spec_id:
+                raise idempotency_conflict()
+            response.status_code = 200
+        else:
+            if body.spec_id == original["spec_id"]:
+                raise ApiError(409, "SPEC_UNCHANGED", "请选择另一种资源规格")
+            spec = available_spec(conn, body.spec_id, body.expected_spec)
+            changed = conn.execute(text("""
+                UPDATE compute_job SET state='cancelled',stop_requested=true,end_reason='replaced',ended_at=clock_timestamp()
+                WHERE id=:id AND owner_id=:owner AND state='accepted' RETURNING id
+            """), {"id": job_id, "owner": owner}).first()
+            if not changed:
+                raise ApiError(409, "JOB_NOT_QUEUED", "作业已离开队列，请刷新后查看")
+            log_job(conn, job_id, "用户已更换规格，原作业已取消排队。")
+            job = insert_job(conn, owner, submit_key, spec, original, replaces=job_id)
+    return success(request, job)
 
 
 @router.get("/jobs")
@@ -145,7 +216,7 @@ def get_logs(job_id: str, request: Request):
 
 
 @router.post("/jobs/{job_id}/stop")
-def stop_job(job_id: str, request: Request):
+def stop_job(job_id: str, request: Request, expected_state: Literal["accepted", "running"] | None = None):
     with engine.begin() as conn:
         owner = current_session(conn, request)["user_id"]
         row = conn.execute(text("""
@@ -153,18 +224,21 @@ def stop_job(job_id: str, request: Request):
         """), {"id": job_id, "owner": owner}).scalar_one_or_none()
         if row is None:
             raise ApiError(404, "JOB_NOT_FOUND", "作业不存在")
+        if expected_state is not None and row != expected_state:
+            raise ApiError(409, "JOB_STATE_CHANGED", "作业状态已变化，请刷新后确认")
         if row == "accepted":
             conn.execute(text("""
-                UPDATE compute_job SET state='cancelled',stop_requested=true,ended_at=clock_timestamp()
+                UPDATE compute_job SET state='cancelled',stop_requested=true,end_reason='user_stop',ended_at=clock_timestamp()
                 WHERE id=:id
             """), {"id": job_id})
-            conn.execute(text("""
-                INSERT INTO job_log_chunk(job_id,sequence,stream,text)
-                SELECT CAST(:id AS varchar),coalesce(max(sequence),0)+1,'system','用户已取消排队，未占用资源。'
-                FROM job_log_chunk WHERE job_id=:id
-            """), {"id": job_id})
+            log_job(conn, job_id, "用户已取消排队，未占用资源。")
         elif row == "running":
-            conn.execute(text("UPDATE compute_job SET stop_requested=true WHERE id=:id"), {"id": job_id})
+            changed = conn.execute(text("""
+                UPDATE compute_job SET stop_requested=true,end_reason='user_stop'
+                WHERE id=:id AND NOT stop_requested RETURNING id
+            """), {"id": job_id}).first()
+            if changed:
+                log_job(conn, job_id, "用户已申请停止，等待本机执行器清理并释放资源。")
         job = lookup_job(conn, owner, job_id)
     return success(request, job)
 
@@ -178,10 +252,11 @@ def batch_script(job_id: str, request: Request):
         raise ApiError(409, "NOT_BATCH_JOB", "只有 Slurm 作业提供批处理脚本")
     # Embed the built-in workload so the exported file also runs outside ICOSP.
     source = Path(__file__).with_name("local_cpu.py").read_text(encoding="utf-8")
+    timeout = job["timeout_seconds"] or batch_timeout_seconds()
     lines = ["#!/bin/sh", f"#SBATCH --job-name=icosp-{job['id']}",
              f"#SBATCH --cpus-per-task={job['cpu']}", f"#SBATCH --mem={job['memory_mb']}M",
              "#SBATCH --ntasks=1", "#SBATCH --time=00:02:00", "#SBATCH --output=slurm-%j.out",
              "set -eu", "python3 - <<'ICOSP_WORKLOAD'", source, "import json",
-             f"print(json.dumps(execute({job['template']!r}, {job['limit']}, print, 60), ensure_ascii=False))",
+             f"print(json.dumps(execute({job['template']!r}, {job['limit']}, print, {timeout!r}), ensure_ascii=False))",
              "ICOSP_WORKLOAD", ""]
     return success(request, {"filename": f"icosp-{job['id']}.sbatch", "content": "\n".join(lines)})

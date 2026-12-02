@@ -12,6 +12,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from icosp.modules.compute import local_container, local_cpu
+from icosp.modules.compute.lifecycle import batch_timeout_seconds, lease_end
 
 log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 2
@@ -28,18 +29,24 @@ def append_log(conn, job_id, stream, message):
 
 def finish(conn, job_id, *, result=None, error=None):
     with conn.transaction():
-        job = conn.execute("SELECT stop_requested FROM compute_job WHERE id=%s AND state='running' FOR UPDATE",
+        job = conn.execute("SELECT stop_requested,end_reason FROM compute_job WHERE id=%s AND state='running' FOR UPDATE",
                            (job_id,)).fetchone()
         if not job:
             return
-        if job["stop_requested"]:
+        if job["end_reason"] in ("start_failed", "runtime_exit"):
+            state, result = "failed", None
+            error = ("本地容器启动失败，已确认实例清理完成。" if job["end_reason"] == "start_failed"
+                     else "本地容器已退出或实例缺失，资源已释放。")
+            message = error
+        elif job["stop_requested"]:
             state, result, error = "cancelled", None, None
-            message = "作业已停止，资源已释放。"
+            message = ("容器使用期限已到，已确认实例移除，资源已释放。" if job["end_reason"] == "lease_expired"
+                       else "作业已停止，资源已释放。")
         elif error:
             state, result, message = "failed", None, error
         else:
             state, message = "succeeded", "计算完成，结果已保存，资源已释放。"
-        conn.execute("""UPDATE compute_job SET state=%s,ended_at=clock_timestamp(),result=%s,error=%s
+        conn.execute("""UPDATE compute_job SET state=%s,ended_at=clock_timestamp(),result=%s,error=%s,cleanup_pending=false
                         WHERE id=%s""", (state, Jsonb(result) if result is not None else None, error, job_id))
         append_log(conn, job_id, "stderr" if error else "system", message)
 
@@ -57,24 +64,84 @@ def recover(conn):
                 append_log(conn, job["id"], "system", "上次本机执行中断，作业已重新排队。")
 
 
+def mark_container_cleanup(conn, job_id, reason, message):
+    with conn.transaction():
+        changed = conn.execute("""
+            UPDATE compute_job SET stop_requested=true,end_reason=%s
+            WHERE id=%s AND state='running' AND NOT stop_requested RETURNING id
+        """, (reason, job_id)).fetchone()
+        if changed:
+            append_log(conn, job_id, "system", message)
+
+
+def cleanup_unconfirmed(conn, job_id):
+    with conn.transaction():
+        changed = conn.execute("""
+            UPDATE compute_job SET cleanup_pending=true
+            WHERE id=%s AND kind='container' AND state='running' AND stop_requested AND NOT cleanup_pending
+            RETURNING id
+        """, (job_id,)).fetchone()
+        if changed:
+            append_log(conn, job_id, "system", "暂未确认容器移除，资源仍被占用，系统将自动重试。")
+
+
+def remove_container(job_id):
+    local_container.request("stop", id=job_id)
+    if job_id in local_container.request("list"):
+        raise RuntimeError("容器仍在本机清单中，等待下次清理")
+
+
 def reconcile_containers(conn):
-    """Remove orphaned objects and release DB reservations only after removal."""
+    """Record expiry even if the broker is down. Release only after confirmed absence."""
+    with conn.transaction():
+        due = conn.execute("""
+            UPDATE compute_job SET stop_requested=true,end_reason='lease_expired'
+            WHERE kind='container' AND state='running' AND NOT stop_requested
+              AND expires_at <= clock_timestamp() RETURNING id
+        """).fetchall()
+        for job in due:
+            append_log(conn, job["id"], "system", "容器使用期限已到，等待移除实例并释放资源。")
     running = {j["id"]: j for j in conn.execute("""
         SELECT id,stop_requested FROM compute_job WHERE kind='container' AND state='running'
     """).fetchall()}
     try:
         objects = local_container.request("list")
-        for job_id in objects.keys() - running.keys():
-            local_container.request("stop", id=job_id)
-        for job_id, job in running.items():
-            if job["stop_requested"] or objects.get(job_id) != "running":
-                if job_id in objects:
-                    local_container.request("stop", id=job_id)
-                finish(conn, job_id, error="本地容器已退出或实例缺失，资源已释放。")
-        return True
     except (OSError, RuntimeError, ValueError) as exc:
-        log.warning("Container reconciliation deferred: %s", exc)
+        for job in running.values():
+            if job["stop_requested"]:
+                cleanup_unconfirmed(conn, job["id"])
+        log.warning("Container inventory unavailable: %s", exc)
         return False
+    ready = True
+    for job_id in objects.keys() | running.keys():
+        job = running.get(job_id)
+        if job and not job["stop_requested"] and objects.get(job_id) == "running":
+            continue
+        if job and not job["stop_requested"]:
+            mark_container_cleanup(conn, job_id, "runtime_exit", "本地容器已退出或实例缺失，正在核对并释放资源。")
+        try:
+            if job_id in objects:
+                remove_container(job_id)
+            if job:
+                finish(conn, job_id)
+        except (OSError, RuntimeError, ValueError) as exc:
+            if job:
+                cleanup_unconfirmed(conn, job_id)
+            log.warning("Container %s cleanup deferred: %s", job_id, exc)
+            ready = False
+    return ready
+
+
+def complete_drains(conn):
+    with conn.transaction():
+        pools = conn.execute("""
+            SELECT id FROM compute_pool WHERE draining ORDER BY id FOR UPDATE SKIP LOCKED
+        """).fetchall()
+        for pool in pools:
+            conn.execute("""
+                UPDATE compute_pool SET enabled=false,draining=false WHERE id=%s AND draining
+                    AND NOT EXISTS (SELECT FROM compute_job WHERE pool_id=%s AND state IN ('accepted','running'))
+            """, (pool["id"], pool["id"]))
 
 
 def claim(conn, *, containers_ready=True):
@@ -87,7 +154,7 @@ def claim(conn, *, containers_ready=True):
                                    FOR UPDATE SKIP LOCKED""", (candidate["pool_id"],)).fetchone()
             if not pool:
                 continue
-            job = conn.execute("""SELECT id,kind,template,input_limit,cpu,memory_mb,attempt FROM compute_job
+            job = conn.execute("""SELECT id,kind,template,input_limit,cpu,memory_mb,attempt,lease_unit,lease_value FROM compute_job
                                   WHERE pool_id=%s AND state='accepted' ORDER BY created_at,id
                                   LIMIT 1 FOR UPDATE""", (pool["id"],)).fetchone()
             if not job or (job["kind"] == "container" and not containers_ready):
@@ -100,21 +167,25 @@ def claim(conn, *, containers_ready=True):
                 try:
                     local_container.request("start", id=job["id"], cpu=job["cpu"], memory_mb=job["memory_mb"])
                 except (OSError, RuntimeError, ValueError) as exc:
-                    # An ambiguous launch must be removed before a terminal row frees its budget.
-                    try:
-                        local_container.request("stop", id=job["id"])
-                    except (OSError, RuntimeError, ValueError):
-                        log.exception("Container launch uncertain, retrying after reconciliation")
-                        continue
-                    message = "本地容器启动失败，请检查容器代理及固定镜像。"
+                    # A lost response can hide a running object. Hold its budget until a fresh
+                    # broker inventory confirms removal, even across worker restarts.
+                    conn.execute("""
+                        UPDATE compute_job SET state='running',started_at=clock_timestamp(),attempt=attempt+1,
+                               stop_requested=true,end_reason='start_failed' WHERE id=%s
+                    """, (job["id"],))
+                    append_log(conn, job["id"], "stderr", "容器启动未获确认，等待核对并清理实例。")
                     log.warning("Container %s launch failed: %s", job["id"], exc)
-                    conn.execute("""UPDATE compute_job SET state='failed',error=%s,attempt=attempt+1,
-                                    ended_at=clock_timestamp() WHERE id=%s""", (message, job["id"]))
-                    append_log(conn, job["id"], "stderr", message)
                     continue
             job["attempt"] += 1
-            conn.execute("""UPDATE compute_job SET state='running',started_at=clock_timestamp(),attempt=%s
-                            WHERE id=%s""", (job["attempt"], job["id"]))
+            started = conn.execute("SELECT clock_timestamp() AS started").fetchone()["started"]
+            expires = None
+            if job["kind"] == "container":
+                expires = lease_end(started, job["lease_unit"] or "day", job["lease_value"] or 1)
+                conn.execute("""UPDATE compute_job SET lease_unit=coalesce(lease_unit,'day'),
+                                lease_value=coalesce(lease_value,1) WHERE id=%s""", (job["id"],))
+            conn.execute("""UPDATE compute_job SET state='running',started_at=%s,expires_at=%s,attempt=%s,
+                               timeout_seconds=CASE WHEN kind='container' THEN NULL ELSE %s END WHERE id=%s""",
+                         (started, expires, job["attempt"], batch_timeout_seconds(), job["id"]))
             message = ("11.7 本地容器已启动。" if job["kind"] == "container" else
                        f"11.7 本机 CPU 开始第 {job['attempt']} 次执行。")
             append_log(conn, job["id"], "system", message)
@@ -193,7 +264,7 @@ def main():
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
     poll = float(os.getenv("ICOSP_WORKER_POLL_SECONDS", "0.5"))
-    timeout = float(os.getenv("ICOSP_CPU_TIMEOUT_SECONDS", "60"))
+    timeout = batch_timeout_seconds()
     if not (0.05 <= poll <= 10 and 1 <= timeout <= 60):
         raise ValueError("Invalid local worker polling interval or timeout")
     with psycopg.connect(autocommit=True, row_factory=dict_row, connect_timeout=5,
@@ -214,6 +285,7 @@ def main():
             while not stop.is_set():
                 if monotonic() >= next_check:
                     containers_ready = reconcile_containers(conn)
+                    complete_drains(conn)
                     next_check = monotonic() + 2
                 poll_cpu(conn, active)
                 job = claim(conn, containers_ready=containers_ready)

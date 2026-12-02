@@ -5,7 +5,7 @@ export const computeMenu = [
   { name: '算力资源', items: [{ path: defaultPage, name: '资源目录' }] },
   { name: '作业与实例', items: [
     { path: defaultPage+'/containers/new', name: '开通容器实例' },
-    { path: defaultPage+'/slurm/new', name: '提交 Slurm 作业' },
+    { path: defaultPage+'/slurm/new', name: '提交批作业' },
     { path: defaultPage+'/jobs', name: '我的作业与实例' },
   ] },
   { name: '资源管理', admin: true, items: [

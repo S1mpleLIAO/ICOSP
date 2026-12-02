@@ -9,15 +9,25 @@ from sqlalchemy import text
 
 from icosp.core.db import engine
 from icosp.core.errors import ApiError, success
+from icosp.modules.compute.lifecycle import CONTAINER_IMAGE, batch_timeout_seconds
 from icosp.modules.identity.auth import current_session, require_admin
 
 router = APIRouter(prefix="/compute")
 POOL_LIST = """
-    SELECT p.*, coalesce(u.cpu,0) AS used_cpu, coalesce(u.memory_mb,0) AS used_memory_mb
-    FROM compute_pool p LEFT JOIN LATERAL (
-        SELECT sum(cpu) cpu, sum(memory_mb) memory_mb FROM compute_job
-        WHERE pool_id=p.id AND state='running'
-    ) u ON true
+    SELECT p.*, u.used_cpu, u.used_memory_mb, u.queued_count,
+           u.request_cpu, u.request_memory_mb, s.spec_cpu, s.spec_memory_mb
+    FROM compute_pool p
+    CROSS JOIN LATERAL (
+        SELECT coalesce(sum(cpu) FILTER (WHERE state='running'),0) AS used_cpu,
+               coalesce(sum(memory_mb) FILTER (WHERE state='running'),0) AS used_memory_mb,
+               count(*) FILTER (WHERE state='accepted') AS queued_count,
+               coalesce(max(cpu),0) AS request_cpu, coalesce(max(memory_mb),0) AS request_memory_mb
+        FROM compute_job WHERE pool_id=p.id AND state IN ('accepted','running')
+    ) u
+    CROSS JOIN LATERAL (
+        SELECT coalesce(max(cpu),0) AS spec_cpu, coalesce(max(memory_mb),0) AS spec_memory_mb
+        FROM compute_spec WHERE pool_id=p.id AND enabled
+    ) s
 """
 SPEC_LIST = """
     SELECT s.*, p.name pool_name FROM compute_spec s JOIN compute_pool p ON p.id=s.pool_id
@@ -60,6 +70,10 @@ class CapacityPatch(BaseModel):
         return value
 
 
+class PoolPatch(CapacityPatch):
+    draining: bool | None = None
+
+
 class OfferingPatch(CapacityPatch):
     pool_id: CatalogText | None = Field(default=None, min_length=1, max_length=64)
 
@@ -76,28 +90,52 @@ def locked_pool(conn, pool_id):
     return dict(row)
 
 
+def pool_details(row, *, admin):
+    data = dict(row)
+    running = {"cpu": data["used_cpu"], "memory_mb": data["used_memory_mb"]}
+    request = {"cpu": data.pop("request_cpu"), "memory_mb": data.pop("request_memory_mb")}
+    spec = {"cpu": data.pop("spec_cpu"), "memory_mb": data.pop("spec_memory_mb")}
+    if admin:
+        data["capacity_floor"] = {
+            "cpu": max(1, running["cpu"], request["cpu"], spec["cpu"]),
+            "memory_mb": max(32, running["memory_mb"], request["memory_mb"], spec["memory_mb"]),
+            "running": running, "largest_request": request, "largest_spec": spec,
+        }
+    return data
+
+
+def admin_pool(conn, pool_id):
+    row = conn.execute(text(POOL_LIST + " WHERE p.id=:id"), {"id": pool_id}).mappings().one()
+    return pool_details(row, admin=True)
+
+
 @router.get("/pools")
 def pools(request: Request):
     with engine.begin() as conn:
         session = current_session(conn, request)
         rows = conn.execute(text(POOL_LIST + " WHERE p.enabled OR :admin ORDER BY p.name,p.id"),
                             {"admin": session["is_superadmin"]}).mappings().all()
-    return success(request, {"items": [dict(row) for row in rows]})
+    return success(request, {"items": [pool_details(row, admin=session["is_superadmin"]) for row in rows],
+                             "batch_timeout_seconds": batch_timeout_seconds()})
 
 
 @router.get("/specs")
 def specs(request: Request):
     with engine.begin() as conn:
         session = current_session(conn, request)
-        rows = conn.execute(text(SPEC_LIST + " WHERE (p.enabled AND s.enabled) OR :admin ORDER BY p.name,s.cpu,s.name,s.id"),
-                            {"admin": session["is_superadmin"]}).mappings().all()
-    return success(request, {"items": [dict(row) for row in rows]})
+        rows = conn.execute(text(SPEC_LIST + """
+            WHERE (p.enabled AND NOT p.draining AND s.enabled) OR :admin
+            ORDER BY p.name,s.cpu,s.name,s.id
+        """), {"admin": session["is_superadmin"]}).mappings().all()
+    return success(request, {"items": [dict(row) for row in rows], "container_image": CONTAINER_IMAGE,
+                             "batch_timeout_seconds": batch_timeout_seconds()})
 
 
-def check_pool(conn, values):
+def check_pool(conn, values, current=None):
     if conn.execute(text("SELECT 1 FROM compute_pool WHERE name=:name AND id<>:id"), values).first():
         raise ApiError(409, "DUPLICATE_NAME", "已有同名资源池")
-    if values["enabled"]:
+    if values["enabled"] and (not current or not current["enabled"]
+                              or any(values[key] > current[key] for key in ("cpu", "memory_mb"))):
         totals = conn.execute(text("""
             SELECT coalesce(sum(cpu),0) cpu,coalesce(sum(memory_mb),0) memory_mb
             FROM compute_pool WHERE enabled AND id<>:id
@@ -106,21 +144,21 @@ def check_pool(conn, values):
         max_mem = int(os.getenv("ICOSP_LOCAL_BUDGET_MEMORY_MB", "2048"))
         if totals["cpu"] + values["cpu"] > max_cpu or totals["memory_mb"] + values["memory_mb"] > max_mem:
             raise ApiError(409, "HOST_BUDGET_EXCEEDED", f"启用的资源池总额超过本机预算（{max_cpu} 核、{max_mem} MiB）")
-    active = conn.execute(text("""
-        SELECT count(*) n,coalesce(sum(cpu) FILTER (WHERE state='running'),0) running_cpu,
-               coalesce(sum(memory_mb) FILTER (WHERE state='running'),0) running_mem,
-               coalesce(max(cpu),0) max_cpu,coalesce(max(memory_mb),0) max_mem
-        FROM compute_job WHERE pool_id=:id AND state IN ('accepted','running')
-    """), values).mappings().one()
-    if active["n"] and not values["enabled"]:
-        raise ApiError(409, "POOL_IN_USE", "请先结束该池中运行和排队的任务")
-    if (max(active["max_cpu"],active["running_cpu"]) > values["cpu"] or
-            max(active["max_mem"],active["running_mem"]) > values["memory_mb"]):
-        raise ApiError(409, "POOL_IN_USE", "新容量小于当前占用或排队任务的需求")
-    if conn.execute(text("""
-        SELECT 1 FROM compute_spec WHERE pool_id=:id AND enabled AND (cpu>:cpu OR memory_mb>:memory_mb)
-    """), values).first():
-        raise ApiError(409, "SPEC_EXCEEDS_POOL", "请先调整超出新容量的在售规格")
+    if current is None:
+        return
+    if not values["enabled"] and (current["queued_count"] or current["used_cpu"]):
+        raise ApiError(409, "POOL_IN_USE", "此池还有排队、运行或释放中的作业。可选择停止接收，待作业全部结束后自动停用。")
+    floor = current["capacity_floor"]
+    if values["cpu"] < floor["cpu"] or values["memory_mb"] < floor["memory_mb"]:
+        def pair(source):
+            return f"{source['cpu']} 核 / {source['memory_mb']} MiB"
+
+        job_limited = any(values[key] < max(floor["running"][key], floor["largest_request"][key])
+                          for key in ("cpu", "memory_mb"))
+        raise ApiError(409, "POOL_IN_USE" if job_limited else "SPEC_EXCEEDS_POOL",
+                       f"最低容量为 {pair(floor)}。运行占用（含释放中）{pair(floor['running'])}，"
+                       f"单个在途作业最大需求 {pair(floor['largest_request'])}，"
+                       f"已启用规格最大需求 {pair(floor['largest_spec'])}。")
 
 
 @router.post("/pools", status_code=201)
@@ -130,18 +168,31 @@ def create_pool(body: Capacity, request: Request):
         locked_catalog(conn, request)
         check_pool(conn, values)
         conn.execute(text("INSERT INTO compute_pool(id,name,cpu,memory_mb,enabled) VALUES(:id,:name,:cpu,:memory_mb,:enabled)"), values)
-    return success(request, {**values, "used_cpu": 0, "used_memory_mb": 0})
+        pool = admin_pool(conn, values["id"])
+    return success(request, pool)
 
 
 @router.patch("/pools/{pool_id}")
-def edit_pool(pool_id: str, body: CapacityPatch, request: Request):
+def edit_pool(pool_id: str, body: PoolPatch, request: Request):
     with engine.begin() as conn:
         locked_catalog(conn, request)
-        values = {**locked_pool(conn,pool_id), **body.model_dump(exclude_unset=True)}
-        check_pool(conn, values)
-        conn.execute(text("UPDATE compute_pool SET name=:name,cpu=:cpu,memory_mb=:memory_mb,enabled=:enabled WHERE id=:id"), values)
-        pool = conn.execute(text(POOL_LIST + " WHERE p.id=:id"),values).mappings().one()
-    return success(request, dict(pool))
+        values = {**locked_pool(conn, pool_id), **body.model_dump(exclude_unset=True)}
+        current = admin_pool(conn, pool_id)
+        if body.draining is True and not values["enabled"]:
+            raise ApiError(409, "POOL_DISABLED", "已停用的资源池无法停止接收。")
+        if body.draining is False and body.enabled is None and not current["enabled"]:
+            raise ApiError(409, "POOL_DISABLED", "资源池已停用，请重新启用以接收作业。")
+        if not values["enabled"]:
+            values["draining"] = False
+        if values["draining"] and not current["queued_count"] and not current["used_cpu"]:
+            values.update(enabled=False, draining=False)
+        check_pool(conn, values, current)
+        conn.execute(text("""
+            UPDATE compute_pool SET name=:name,cpu=:cpu,memory_mb=:memory_mb,enabled=:enabled,
+                                    draining=:draining WHERE id=:id
+        """), values)
+        pool = admin_pool(conn, pool_id)
+    return success(request, pool)
 
 
 def check_spec(conn, values):
@@ -188,7 +239,8 @@ def allocations(pool_id: str, request: Request):
         if not conn.execute(text("SELECT 1 FROM compute_pool WHERE id=:id"), {"id": pool_id}).first():
             raise ApiError(404, "POOL_NOT_FOUND", "资源池不存在")
         rows = conn.execute(text("""
-            SELECT j.id,j.name,u.login_name owner_name,j.kind,j.state,j.cpu,j.memory_mb,j.created_at,j.started_at
+            SELECT j.id,j.name,u.login_name owner_name,j.kind,j.state,j.cpu,j.memory_mb,j.created_at,j.started_at,
+                   j.expires_at,(j.state='running' AND j.stop_requested) AS releasing
             FROM compute_job j JOIN platform_user u ON u.id=j.owner_id
             WHERE j.pool_id=:id AND j.state IN ('accepted','running')
             ORDER BY (j.state='running') DESC,j.created_at,j.id

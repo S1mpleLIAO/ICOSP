@@ -41,3 +41,10 @@
   .job-metadata,.result-strip { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .job-logs li { grid-template-columns: auto 1fr; }.job-logs pre { grid-column: 1/-1; }
 }
+
+.compute-entry { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr)); gap:12px; }
+.compute-entry a { display:grid; gap:7px; padding:18px 20px; border-radius:12px; border:1px solid var(--line); color:var(--ink); background:white; text-decoration:none; }
+.compute-entry a:hover,.compute-entry a:focus-visible { border-color:#4882b2; background:#f4f9ff; }
+.compute-entry strong { display:flex; justify-content:space-between; align-items:center; font-size:1.03rem; }
+.compute-entry strong span { color:#356895; }
+.compute-entry small { color:var(--muted); font-size:.85rem; }

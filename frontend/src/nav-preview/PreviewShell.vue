@@ -31,7 +31,7 @@ const strokes: Record<string, string> = {
   menu: 'M4 6h16M4 12h16M4 18h16',
 }
 const iconForName: Record<string,string> = {
-  '资源目录':'grid','资源池管理':'grid','开通容器实例':'cube','提交 Slurm 作业':'queue','我的作业与实例':'queue',
+  '资源目录':'grid','资源池管理':'grid','开通容器实例':'cube','提交批作业':'queue','我的作业与实例':'queue',
   Agent:'agents','工作流':'flow','知识库':'book','集成':'plug','网关调用':'plug','我的调用记录':'clock',
   '个人管理':'user','我的用户组':'user','我的资料':'user','算力调度':'compute','智能体':'agents','AIGC 创作':'aigc','具身智能':'robotics',
 }
