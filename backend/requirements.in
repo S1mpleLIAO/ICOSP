@@ -9,3 +9,4 @@ pytest
 httpx
 cryptography
 python-multipart
+Pillow

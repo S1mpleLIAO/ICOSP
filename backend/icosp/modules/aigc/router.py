@@ -5,14 +5,16 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Header, Request, File, Form, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, StringConstraints, model_validator
 from sqlalchemy import text
 
 from icosp.core.db import engine
 from icosp.core.errors import ApiError, success
 from icosp.modules.identity.auth import current_session
+
+from .inputs import prepare
 
 router = APIRouter(prefix="/aigc/videos")
 PUBLIC = "id, params, status, message, created_at"
@@ -60,7 +62,33 @@ def media_path(job_id):
 
 @router.post("", status_code=202)
 def create(body: Video, request: Request, idempotency_key: Annotated[UUID, Header()]):
+    return enqueue(body, request, idempotency_key)
+
+
+@router.post("/materials", status_code=202)
+def create_with_materials(request: Request, idempotency_key: Annotated[UUID, Header()],
+                          parameters: Annotated[str, Form(max_length=32000)],
+                          mode: Annotated[Literal["reference", "frames"], Form()],
+                          reference_images: list[UploadFile] = File(default=[]),
+                          reference_audio: list[UploadFile] = File(default=[]),
+                          first_image: list[UploadFile] = File(default=[]),
+                          last_image: list[UploadFile] = File(default=[])):
+    with engine.connect() as conn:
+        current_session(conn, request)
+    try:
+        body = Video.model_validate_json(parameters)
+    except ValidationError as exc:
+        raise ApiError(400, "VIDEO_PARAMETERS", "请检查模型、画面描述、时长与画幅") from exc
+    groups = (("reference_images", reference_images), ("reference_audio", reference_audio),
+              ("first_image", first_image), ("last_image", last_image))
+    descriptors, contents = prepare(body, mode, [(role, upload) for role, group in groups for upload in group])
+    return enqueue(body, request, idempotency_key, mode, descriptors, contents)
+
+
+def enqueue(body, request, idempotency_key, mode=None, descriptors=None, contents=()):
     params = body.model_dump(exclude_none=True)
+    if mode:
+        params.update(mode=mode, inputs=descriptors)
     if body.model.startswith("seedance"):
         params["resolution"] = "480p"
     with engine.begin() as conn:
@@ -77,6 +105,10 @@ def create(body: Video, request: Request, idempotency_key: Annotated[UUID, Heade
                 raise ApiError(429, "VIDEO_QUEUE_FULL", "已有十条未完成的视频任务，请稍后再提交")
             row = conn.execute(text(f"""INSERT INTO aigc_video(id, owner, request_key, params)
                 VALUES (:id,:owner,:key,cast(:params AS jsonb)) RETURNING {PUBLIC}"""), bindings).mappings().one()
+            if contents:
+                conn.execute(text("""INSERT INTO aigc_video_input(job_id,position,content)
+                    VALUES (:job,:pos,:content)"""), [dict(job=row["id"], pos=i, content=value)
+                                                      for i, value in enumerate(contents)])
         return success(request, dict(row))
 
 

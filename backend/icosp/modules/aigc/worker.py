@@ -1,4 +1,5 @@
 """Dispatch with stable keys and reconcile until an MP4 has been archived."""
+import base64
 import os
 import time
 from pathlib import Path
@@ -8,6 +9,7 @@ import httpx
 from sqlalchemy import text
 
 from icosp.core.db import engine
+from .inputs import FAST_SIZES
 from .router import generation_prompt, media_path
 
 API = "https://api.shanju.media/v1/video/generations"
@@ -17,7 +19,7 @@ FAILURES = {400: "影作拒绝了生成参数", 401: "影作凭据无效", 402: 
             422: "影作无法处理这组生成参数"}
 
 
-def archive(client, job_id, url):
+def archive(client, job_id, url, headers=None):
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
         raise ValueError("invalid artifact URL")
@@ -25,7 +27,7 @@ def archive(client, job_id, url):
     partial = final.with_suffix(".part")
     try:
         # Only follow the signed URL supplied by the authenticated provider. No API authorization here.
-        with client.stream("GET", url, follow_redirects=True) as res:
+        with client.stream("GET", url, headers=headers, follow_redirects=headers is None) as res:
             res.raise_for_status()
             with partial.open("wb") as target:
                 for chunk in res.iter_bytes():
@@ -41,29 +43,64 @@ def archive(client, job_id, url):
         partial.unlink(missing_ok=True)
 
 
-def reconcile(client, key, job):
+LEGACY = "https://api.shanju.media/api/v1/video"
+
+
+def submit(client, headers, params, contents, cinema):
+    payload = params.copy()
+    inputs = list(zip(payload.pop("inputs", []), contents, strict=True))
+    payload.pop("mode", None)
+    if cinema:
+        roles = [item["role"] for item, _ in inputs]
+        form = {k: payload[k] for k in ("duration", "seed", "prompt", "music", "soundscape") if k in payload}
+        form["resolution"] = FAST_SIZES[payload["width"], payload["height"]]
+        form["mode"] = "first_last" if len(roles) == 2 else roles[0].replace("_image", "_frame")
+        files = [(item["role"], ("frame." + item["mime"].split("/")[-1], data, item["mime"]))
+                 for item, data in inputs]
+        response = client.post(LEGACY + "/cinema-fast", headers=headers, data=form, files=files)
+        response.raise_for_status()
+        return response.json()["data"]["task_id"]
+    payload["prompt"] = generation_prompt(payload["prompt"], payload.pop("soundscape", None),
+                                          payload.pop("music", None))
+    for item, data in inputs:
+        role = item["role"]
+        value = "data:" + item["mime"] + ";base64," + base64.b64encode(data).decode("ascii")
+        if role in ("reference_images", "reference_audio"):
+            payload.setdefault(role, []).append(value)
+        else:
+            payload[role] = value
+    response = client.post(API, headers=headers, json=payload)
+    response.raise_for_status()
+    return response.json()["task_id"]
+
+
+def reconcile(client, key, job, contents=()):
     auth = {"Authorization": "Bearer " + key}
+    params = job["params"]
+    cinema = params.get("mode") == "frames" and params["model"] == "video-fast"
     upstream = job["upstream_id"]
     if not upstream:
         auth["Idempotency-Key"] = str(job["id"])
-        payload = job["params"].copy()
-        payload["prompt"] = generation_prompt(payload["prompt"], payload.pop("soundscape", None),
-                                              payload.pop("music", None))
-        res = client.post(API, headers=auth, json=payload)
-        res.raise_for_status()
-        upstream = res.json()["task_id"]
+        upstream = submit(client, auth, params, contents, cinema)
         if not isinstance(upstream, str) or not upstream:
             raise ValueError("invalid task ID")
         return upstream, "queued"
-    res = client.get(API + "/" + quote(upstream, safe=""), headers=auth)
+    encoded = quote(upstream, safe="")
+    endpoint = LEGACY + "/result/" if cinema else API + "/"
+    res = client.get(endpoint + encoded, headers=auth)
     res.raise_for_status()
-    result = res.json()
+    result = res.json()["data"] if cinema else res.json()
     state = result["status"]
+    if cinema and state == "running":
+        state = "in_progress"
     if state not in STATES:
         raise ValueError("unknown state")
     if state == "completed":
         try:
-            archive(client, job["id"], result["url"])
+            if cinema:
+                archive(client, job["id"], LEGACY + "/tasks/" + encoded + "/download", headers=auth)
+            else:
+                archive(client, job["id"], result["url"])
         except httpx.HTTPStatusError as exc:
             # A fresh status query can renew a timed-out artifact signature.
             raise ValueError("media unavailable") from exc
@@ -79,7 +116,11 @@ def tick(db, client, key):
         upstream, state = job["upstream_id"], job["status"]
         attempts, delay, message = job["attempts"] + 1, 5, ""
         try:
-            upstream, state = reconcile(client, key, job)
+            contents = ()
+            if not upstream and job["params"].get("inputs"):
+                contents = conn.execute(text("""SELECT content FROM aigc_video_input
+                    WHERE job_id=:id ORDER BY position"""), {"id":job["id"]}).scalars().all()
+            upstream, state = reconcile(client, key, job, contents)
             attempts = 0
             if state == "failed":
                 message = "影作报告生成失败，请调整参数后重新提交"
@@ -103,6 +144,8 @@ def tick(db, client, key):
         conn.execute(text("""UPDATE aigc_video SET upstream_id=:upstream,status=:state,message=:msg,
             attempts=:attempts,due=clock_timestamp()+make_interval(secs=>:delay) WHERE id=:id"""),
             dict(upstream=upstream, state=state, msg=message, attempts=attempts, delay=max(1, delay), id=job["id"]))
+        if job["params"].get("inputs") and (not job["upstream_id"] and upstream or state == "failed"):
+            conn.execute(text("DELETE FROM aigc_video_input WHERE job_id=:id"), {"id":job["id"]})
         return True
 
 

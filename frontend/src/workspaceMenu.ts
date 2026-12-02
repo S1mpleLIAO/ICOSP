@@ -32,7 +32,7 @@ function platformGroups(id: PlatformId, admin: boolean): WorkspaceGroup[] {
         [base + '/gateway', base + '/history', base + '/admin/gateway'].includes(page.path) && (!page.admin || admin)) },
     ]
   }
-  const creative = id === 'aigc' ? [{ name: '创作', items: [{path: base, name: '文生视频', icon: 'grid'}] }] : []
+  const creative = id === 'aigc' ? [{ name: '创作', items: [{path: base, name: '视频创作', icon: 'grid'}] }] : []
   return [...creative, { name: '功能导览', items: catalog[id].capabilities.map((entry, index) => ({
     path: base + '?section=' + (index + 1), name: entry.name, icon: 'grid',
   })) }]

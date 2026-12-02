@@ -85,3 +85,77 @@ def test_text_video_parameters(model, drafts, monkeypatch):
 
     with httpx.Client(transport=httpx.MockTransport(receive)) as upstream:
         assert worker.tick(apps.engine, upstream, "test")
+
+
+def material_png(color):
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (128, 128), color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("mode,model,roles", [
+    ("reference", "video-fast", ["reference_images", "reference_images"]),
+    ("frames", "video-fast", ["first_image", "last_image"]),
+    ("frames", "video-cinema-a", ["last_image"]),
+    ("frames", "seedance2.5", ["first_image"]),
+])
+def test_upload_and_dispatch(drafts, monkeypatch, mode, model, roles):
+    import base64
+    client, _ = drafts
+    monkeypatch.setattr(router, "engine", apps.engine)
+    geometry = {"aspect_ratio": "16:9"} if model.startswith("seedance") else {"width":864, "height":480}
+    params = dict(model=model, duration=5, prompt="湖面", **geometry)
+    form = dict(mode=mode, parameters=json.dumps(params))
+    contents = [material_png(color) for color in ["red", "blue"][:len(roles)]]
+    def upload(key, values):
+        return client.post(PATH + "/materials", headers=key, data=form,
+                           files=[(role, ("image.png", content, "image/png")) for role,content in zip(roles,values)])
+    key = headers(key=str(uuid4()))
+    response = upload(key, contents)
+    assert response.status_code == 202, response.text
+    job_id = response.json()["data"]["id"]
+    assert upload(key, contents).json()["data"]["id"] == job_id
+    assert upload(key, [material_png("green"), *contents[1:]]).status_code == 409
+    assert upload(key, [b"invalid", *contents[1:]]).status_code == 400
+    def provider(req):
+        assert req.headers["Idempotency-Key"] == job_id
+        if mode == "frames" and model == "video-fast":
+            assert req.url.path.endswith("/cinema-fast")
+            assert all(value in req.content for value in contents)
+            assert b"first_last" in req.content
+            return httpx.Response(202,json={"data":{"task_id":"upstream"}})
+        body = json.loads(req.content)
+        arrays = body["reference_images"] if mode == "reference" else [body[roles[0]]]
+        assert [base64.b64decode(value.split(",")[1]) for value in arrays] == contents
+        assert "inputs" not in body and "mode" not in body
+        return httpx.Response(200,json={"task_id":"upstream"})
+    with httpx.Client(transport=httpx.MockTransport(provider)) as upstream:
+        assert worker.tick(apps.engine, upstream, "test")
+    with apps.engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM aigc_video_input")).scalar_one() == 0
+    assert upload(key, contents).json()["data"]["id"] == job_id
+
+
+def test_material_rules(drafts, monkeypatch):
+    import io
+    import wave
+    client, _ = drafts
+    monkeypatch.setattr(router, "engine", apps.engine)
+    params = dict(model="seedance2.0", prompt="湖面", duration=4, aspect_ratio="16:9")
+    png = ("frame.png", material_png("blue"), "image/png")
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as audio:
+        audio.setparams((1, 2, 8000, 0, "NONE", ""))
+        audio.writeframes(bytes(32000))
+    wav = ("a.wav", buf.getvalue(), "audio/wav")
+    def send(mode, files, **args):
+        return client.post(PATH + "/materials", headers=headers(key=str(uuid4())),
+                           data=dict(mode=mode, parameters=json.dumps(params | args)), files=files)
+    assert send("frames", [("last_image", png)]).status_code == 400
+    assert send("frames", [("first_image", png)], model="seedance2.5", seed=1).status_code == 400
+    assert send("reference", [("reference_audio", wav)]).status_code == 400
+    assert send("reference", [("reference_images", png), ("reference_audio", wav)]).status_code == 202
+    assert send("reference", [("reference_audio", wav)], model="seedance2.5").status_code == 202
+    assert send("reference", [("reference_images", png)]*10).status_code == 400
