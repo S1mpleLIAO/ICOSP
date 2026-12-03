@@ -260,9 +260,11 @@ onBeforeUnmount(() => { active=false; clearTimeout(timer); window.removeEventLis
           <div><dt>资源池</dt><dd>{{ detail.pool_name || '历史资源池' }}</dd></div>
           <div><dt>资源规格</dt><dd>{{ detail.spec_name || '历史默认规格' }}</dd></div>
           <div><dt>执行环境</dt><dd>{{ detail.kind === 'container' ? '本机容器' : '本机 CPU 批处理' }}</dd></div>
+          <div v-if="detail.product_details"><dt>产品配置</dt><dd>{{ detail.product_details.cpu_type }} · {{ detail.product_details.memory_type }} · {{ detail.product_details.scenario }}</dd></div>
           <div v-if="detail.cpu"><dt>申请资源</dt><dd>{{ detail.cpu }} 核 / {{ memory(detail.memory_mb) }}</dd></div>
           <template v-if="detail.kind === 'container'">
-            <div><dt>本机镜像</dt><dd>{{ detail.image || '未记录' }}</dd></div>
+            <div><dt>申请镜像</dt><dd>{{ detail.requested_image || '未指定' }}</dd></div>
+            <div><dt>实际运行镜像</dt><dd>{{ detail.image || '未记录' }}</dd></div>
             <div><dt>租期</dt><dd>{{ leaseText(detail) }}</dd></div>
             <div><dt>到期时间（北京时间）</dt><dd>{{ detail.expires_at ? beijingTime(detail.expires_at) : detail.state === 'accepted' ? '实际启动后计算' : detail.lease_unit ? '—' : '历史实例未设到期时间' }}</dd></div>
           </template>

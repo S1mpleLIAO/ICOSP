@@ -30,7 +30,7 @@ POOL_LIST = """
     ) s
 """
 SPEC_LIST = """
-    SELECT s.*, p.name pool_name FROM compute_spec s JOIN compute_pool p ON p.id=s.pool_id
+    SELECT s.*, p.name pool_name, p.gpu_model FROM compute_spec s JOIN compute_pool p ON p.id=s.pool_id
 """
 
 
@@ -51,7 +51,19 @@ class Capacity(BaseModel):
     enabled: bool = True
 
 
+ProductText = Annotated[CatalogText, Field(min_length=1, max_length=80)]
+
+
+class PoolCreate(Capacity):
+    gpu_count: int = Field(default=0, ge=0, le=1024)
+    gpu_model: CatalogText = Field(default="", max_length=80)
+
+
 class Offering(Capacity):
+    gpu_count: int = Field(default=0, ge=0, le=1024)
+    cpu_type: ProductText = "通用 CPU"
+    memory_type: ProductText = "系统内存"
+    scenario: ProductText = "通用计算"
     pool_id: CatalogText = Field(min_length=1, max_length=64)
 
 
@@ -71,10 +83,16 @@ class CapacityPatch(BaseModel):
 
 
 class PoolPatch(CapacityPatch):
+    gpu_count: int | None = Field(default=None, ge=0, le=1024)
+    gpu_model: CatalogText | None = Field(default=None, max_length=80)
     draining: bool | None = None
 
 
 class OfferingPatch(CapacityPatch):
+    gpu_count: int | None = Field(default=None, ge=0, le=1024)
+    cpu_type: ProductText | None = None
+    memory_type: ProductText | None = None
+    scenario: ProductText | None = None
     pool_id: CatalogText | None = Field(default=None, min_length=1, max_length=64)
 
 
@@ -134,11 +152,19 @@ def specs(request: Request):
 def check_pool(conn, values, current=None):
     if conn.execute(text("SELECT 1 FROM compute_pool WHERE name=:name AND id<>:id"), values).first():
         raise ApiError(409, "DUPLICATE_NAME", "已有同名资源池")
-    if values["enabled"] and (not current or not current["enabled"]
+    if values["gpu_count"] == 0 and values["gpu_model"]:
+        raise ApiError(400, "GPU_UNAVAILABLE", "CPU 资源池不支持 GPU 型号")
+    if current:
+        if bool(values["gpu_count"]) != bool(current["gpu_count"]):
+            raise ApiError(409, "POOL_TYPE_FIXED", "请为不同硬件类型新建资源池")
+        biggest = conn.execute(text("SELECT max(gpu_count) FROM compute_spec WHERE pool_id=:id AND enabled"), values).scalar()
+        if biggest and values["gpu_count"] < biggest:
+            raise ApiError(409, "SPEC_EXCEEDS_POOL", f"已启用规格至少需要 {biggest} 张 GPU")
+    if not values["gpu_count"] and values["enabled"] and (not current or not current["enabled"]
                               or any(values[key] > current[key] for key in ("cpu", "memory_mb"))):
         totals = conn.execute(text("""
             SELECT coalesce(sum(cpu),0) cpu,coalesce(sum(memory_mb),0) memory_mb
-            FROM compute_pool WHERE enabled AND id<>:id
+            FROM compute_pool WHERE enabled AND gpu_count=0 AND id<>:id
         """), values).mappings().one()
         max_cpu = int(os.getenv("ICOSP_LOCAL_BUDGET_CPU", "4"))
         max_mem = int(os.getenv("ICOSP_LOCAL_BUDGET_MEMORY_MB", "2048"))
@@ -162,12 +188,12 @@ def check_pool(conn, values, current=None):
 
 
 @router.post("/pools", status_code=201)
-def create_pool(body: Capacity, request: Request):
+def create_pool(body: PoolCreate, request: Request):
     values = {"id": uuid4().hex, **body.model_dump()}
     with engine.begin() as conn:
         locked_catalog(conn, request)
         check_pool(conn, values)
-        conn.execute(text("INSERT INTO compute_pool(id,name,cpu,memory_mb,enabled) VALUES(:id,:name,:cpu,:memory_mb,:enabled)"), values)
+        conn.execute(text("INSERT INTO compute_pool(id,name,cpu,memory_mb,enabled,gpu_count,gpu_model) VALUES(:id,:name,:cpu,:memory_mb,:enabled,:gpu_count,:gpu_model)"), values)
         pool = admin_pool(conn, values["id"])
     return success(request, pool)
 
@@ -189,7 +215,7 @@ def edit_pool(pool_id: str, body: PoolPatch, request: Request):
         check_pool(conn, values, current)
         conn.execute(text("""
             UPDATE compute_pool SET name=:name,cpu=:cpu,memory_mb=:memory_mb,enabled=:enabled,
-                                    draining=:draining WHERE id=:id
+                                    draining=:draining,gpu_count=:gpu_count,gpu_model=:gpu_model WHERE id=:id
         """), values)
         pool = admin_pool(conn, pool_id)
     return success(request, pool)
@@ -197,6 +223,12 @@ def edit_pool(pool_id: str, body: PoolPatch, request: Request):
 
 def check_spec(conn, values):
     pool = locked_pool(conn, values["pool_id"])
+    if pool["gpu_count"] and not values["gpu_count"]:
+        values["gpu_count"] = 1
+    if not pool["gpu_count"] and values["gpu_count"]:
+        raise ApiError(400, "GPU_UNAVAILABLE", "所选资源池没有 GPU")
+    if values["gpu_count"] > pool["gpu_count"]:
+        raise ApiError(409, "SPEC_EXCEEDS_POOL", "GPU 卡数超出了资源池容量")
     if values["enabled"] and (values["cpu"] > pool["cpu"] or values["memory_mb"] > pool["memory_mb"]):
         raise ApiError(409, "SPEC_EXCEEDS_POOL", "规格超出了资源池容量")
     if conn.execute(text("SELECT 1 FROM compute_spec WHERE pool_id=:pool_id AND name=:name AND id<>:id"), values).first():
@@ -210,8 +242,8 @@ def create_spec(body: Offering, request: Request):
         locked_catalog(conn, request)
         check_spec(conn, values)
         conn.execute(text("""
-            INSERT INTO compute_spec(id,pool_id,name,cpu,memory_mb,enabled)
-            VALUES(:id,:pool_id,:name,:cpu,:memory_mb,:enabled)
+            INSERT INTO compute_spec(id,pool_id,name,cpu,memory_mb,enabled,cpu_type,memory_type,scenario,gpu_count)
+            VALUES(:id,:pool_id,:name,:cpu,:memory_mb,:enabled,:cpu_type,:memory_type,:scenario,:gpu_count)
         """), values)
     return success(request, values)
 
@@ -227,7 +259,7 @@ def edit_spec(spec_id: str, body: OfferingPatch, request: Request):
         if values["pool_id"] != old["pool_id"]:
             raise ApiError(409, "SPEC_POOL_FIXED", "请在目标资源池新建规格，已有规格保留原归属")
         check_spec(conn,values)
-        conn.execute(text("UPDATE compute_spec SET name=:name,cpu=:cpu,memory_mb=:memory_mb,enabled=:enabled WHERE id=:id"),values)
+        conn.execute(text("UPDATE compute_spec SET gpu_count=:gpu_count,cpu_type=:cpu_type,memory_type=:memory_type,scenario=:scenario,name=:name,cpu=:cpu,memory_mb=:memory_mb,enabled=:enabled WHERE id=:id"),values)
     return success(request,values)
 
 
@@ -246,3 +278,31 @@ def allocations(pool_id: str, request: Request):
             ORDER BY (j.state='running') DESC,j.created_at,j.id
         """), {"id": pool_id}).mappings().all()
     return success(request, {"items": [dict(row) for row in rows]})
+
+
+class ImageStatus(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    enabled: bool
+
+
+@router.get("/images")
+def images(request: Request):
+    with engine.begin() as conn:
+        session = current_session(conn, request)
+        rows = conn.execute(text("""
+            SELECT tag,family,version,enabled FROM compute_image
+            WHERE enabled OR :admin ORDER BY family DESC,version
+        """), {"admin": session["is_superadmin"]}).mappings().all()
+    return success(request, {"items": [dict(row) for row in rows]})
+
+
+@router.patch("/images/{tag}")
+def set_image_status(tag: str, body: ImageStatus, request: Request):
+    with engine.begin() as conn:
+        require_admin(conn, request)
+        row = conn.execute(text("""
+            UPDATE compute_image SET enabled=:enabled WHERE tag=:tag RETURNING *
+        """), {"tag": tag, "enabled": body.enabled}).mappings().one_or_none()
+        if row is None:
+            raise ApiError(404, "IMAGE_NOT_FOUND", "镜像版本不存在")
+    return success(request, dict(row))

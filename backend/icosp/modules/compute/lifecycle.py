@@ -33,7 +33,7 @@ JOB_SELECT = """
            j.template,j.stop_requested,j.cleanup_pending,j.lease_unit,j.lease_value,j.expires_at,j.end_reason,j.replaces_job_id,
            (j.state='running' AND j.stop_requested) AS releasing,
            CASE WHEN j.kind='container' THEN 'LOCAL_CONTAINER' ELSE 'LOCAL_BATCH' END AS execution_mode,
-           j.container_image AS image,
+           j.container_image AS image,j.requested_image,j.product_details,
            j.timeout_seconds,q.ahead AS queue_ahead,
            CASE WHEN j.state='accepted' THEN
                CASE WHEN q.ahead > 0 THEN '等待前方 ' || q.ahead || ' 个作业按提交顺序调度'

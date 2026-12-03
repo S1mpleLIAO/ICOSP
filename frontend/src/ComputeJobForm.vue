@@ -2,10 +2,10 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElButton } from 'element-plus'
 import { ApiError, newKey, request, type Session } from './api'
-import { fits, inProgress, leaseMax, leaseUnits, memory, specSnapshot, type SpecSnapshot, type Job, type JobPayload, type LeaseUnit, type Pool, type Spec } from './computeJobs'
+import { fits, inProgress, leaseMax, leaseUnits, memory, specSnapshot, type ComputeImage, type SpecSnapshot, type Job, type JobPayload, type LeaseUnit, type Pool, type Spec } from './computeJobs'
 import Field from './Field.vue'
 
-const props = defineProps<{ session: Session; pools: Pool[]; specs: Spec[]; kind: 'slurm'|'container'; batchTimeoutSeconds?: number | null; containerImage?: string }>()
+const props = defineProps<{ session: Session; images: ComputeImage[]; pools: Pool[]; specs: Spec[]; kind: 'slurm'|'container'; batchTimeoutSeconds?: number | null; containerImage?: string }>()
 const emit = defineEmits<{ ended: [message:string]; refresh: [] }>()
 const query = new URLSearchParams(location.search)
 const from = query.get('from') || ''
@@ -20,6 +20,7 @@ function readAttempt(): Attempt | undefined {
 let attempt = readAttempt()
 const name = ref(attempt?.payload.name || '')
 const specId = ref(query.get('spec') || attempt?.payload.spec_id || '')
+const imageTag = ref(attempt?.payload.requested_image || (attempt ? '' : props.images[0]?.tag || ''))
 const template = ref(attempt?.payload.template || 'prime_count')
 const limit = ref(String(attempt?.payload.limit ?? 100000))
 const leaseUnit = ref<LeaseUnit>(attempt?.payload.lease_unit || 'day')
@@ -39,9 +40,9 @@ const pool = computed(() => selected.value && poolFor(selected.value))
 const canStart = computed(() => selected.value && fits(pool.value,selected.value))
 const changed = computed(() => {
   const old = source.value, spec = selected.value
-  return !!old && !!spec && (spec.id !== old.spec_id || (old.spec_name && spec.name !== old.spec_name) || spec.cpu !== old.cpu || spec.memory_mb !== old.memory_mb || spec.pool_id !== old.pool_id)
+  return !!old && !!spec && (spec.id !== old.spec_id || (old.spec_name && spec.name !== old.spec_name) || spec.cpu !== old.cpu || spec.memory_mb !== old.memory_mb || spec.pool_id !== old.pool_id || (old.product_details && (spec.cpu_type !== old.product_details.cpu_type || spec.memory_type !== old.product_details.memory_type || spec.scenario !== old.product_details.scenario)))
 })
-watch([specId, () => selected.value?.name, () => selected.value?.cpu, () => selected.value?.memory_mb, () => selected.value?.pool_id], () => { confirmed.value = false })
+watch([specId, () => selected.value?.name, () => selected.value?.cpu, () => selected.value?.memory_mb, () => selected.value?.pool_id, () => selected.value?.cpu_type, () => selected.value?.memory_type, () => selected.value?.scenario], () => { confirmed.value = false })
 async function loadSource() {
   if (!from) return
   sourceError.value = ''
@@ -53,6 +54,7 @@ async function loadSource() {
     }
     source.value = old
     if (!attempt) {
+      imageTag.value = old.requested_image ? (props.images.some(image => image.tag === old.requested_image) ? old.requested_image : '') : props.images[0]?.tag || ''
       name.value = old.name
       specId.value = props.specs.some(spec => spec.id === old.spec_id) ? old.spec_id : ''
       leaseUnit.value = old.lease_unit || 'day'
@@ -88,6 +90,8 @@ async function submit() {
   if (!specId.value) return invalid('spec','请选择资源规格。')
   const payload: JobPayload = {name:label,kind:props.kind,spec_id:specId.value}
   if (props.kind === 'container') {
+    if (!imageTag.value && !(attempt && !attempt.payload.requested_image)) return invalid('image','请选择可用的系统镜像。')
+    if (imageTag.value) payload.requested_image = imageTag.value
     const count = Number(leaseValue.value)
     if (!Number.isInteger(count) || count<1 || count>leaseMax[leaseUnit.value])
       return invalid('lease','请输入 1 至 '+leaseMax[leaseUnit.value]+' 的整数。')
@@ -102,8 +106,10 @@ async function submit() {
   // Retry an uncertain submission with its original key, including pre-lease drafts.
   const prior = attempt?.payload
   const repeated = prior && prior.name === payload.name && prior.spec_id === payload.spec_id &&
-    prior.template === payload.template && prior.limit === payload.limit &&
+    prior.requested_image === payload.requested_image && prior.template === payload.template && prior.limit === payload.limit &&
     (prior.lease_unit || 'day') === (payload.lease_unit || 'day') && (prior.lease_value ?? 1) === (payload.lease_value ?? 1)
+  if (props.kind === 'container' && !repeated && !props.images.some(image => image.tag === imageTag.value))
+    return invalid('image','当前镜像不可用，请重新选择。')
   if (!selected.value && !repeated) return invalid('spec','当前规格已停售，请选择其他规格。')
   if ((changed.value || rejectedSpec.value) && !confirmed.value) return invalid('confirm','请确认本次申请使用的新规格。')
   payload.expected_spec = repeated ? prior?.expected_spec : selected.value ? specSnapshot(selected.value) : undefined
@@ -121,6 +127,7 @@ async function submit() {
       error.value = problem.message
       conflict.value = problem.code === 'IDEMPOTENCY_CONFLICT'
       quota.value = problem.code === 'QUOTA_EXCEEDED'
+      if (problem.code === 'IMAGE_UNAVAILABLE') { persist(); imageTag.value = '' }
       if (problem.code === 'SPEC_CHANGED') {
         rejectedSpec.value = payload.expected_spec
         confirmed.value = false
@@ -147,6 +154,10 @@ async function submit() {
             <option v-for="spec in specs" :key="spec.id" :value="spec.id">{{ spec.name }} · {{ spec.cpu }} 核 / {{ memory(spec.memory_mb) }} · {{ poolFor(spec)?.name }}{{ fits(poolFor(spec),spec) ? '' : '（需排队）' }}</option>
           </select></div>
         <template v-if="kind === 'container'">
+          <div class="field"><label for="job-image">系统镜像</label>
+            <select id="job-image" v-model="imageTag" required><option value="" disabled>请选择系统镜像</option>
+              <option v-for="image in images" :key="image.tag" :value="image.tag">{{ image.family }} {{ image.version }}</option>
+            </select><small>{{ images.length ? '申请将记录所选版本，本机演示环境使用 BusyBox 运行。' : '暂无启用的镜像，请联系管理员。' }}</small></div>
           <div class="field"><label for="job-unit">租期单位</label><select id="job-unit" v-model="leaseUnit"><option v-for="(text,unit) in leaseUnits" :key="unit" :value="unit">{{ text }}</option></select></div>
           <div class="field"><label for="job-lease">使用期限</label><div class="input-wrap"><input id="job-lease" v-model="leaseValue" type="number" min="1" :max="leaseMax[leaseUnit]" step="1" required :aria-invalid="field === 'lease'" :aria-describedby="field === 'lease' ? 'job-submit-error' : 'job-lease-hint'"></div>
             <small id="job-lease-hint">1 至 {{ leaseMax[leaseUnit] }} {{ leaseUnits[leaseUnit] }}，从实例实际启动时起算。</small></div>
@@ -165,7 +176,8 @@ async function submit() {
           <div><dt>申请资源</dt><dd>{{ selected ? selected.cpu+' 核 / '+memory(selected.memory_mb) : '待选择' }}</dd></div>
           <div><dt>当前可用</dt><dd>{{ pool ? (pool.cpu-pool.used_cpu)+' 核 / '+memory(pool.memory_mb-pool.used_memory_mb) : '待选择' }}</dd></div>
           <template v-if="kind === 'container'">
-            <div><dt>本机镜像</dt><dd>{{ containerImage || 'icosp-local-busybox:1' }}</dd></div>
+            <div><dt>申请镜像</dt><dd>{{ imageTag || '待选择' }}</dd></div>
+            <div><dt>实际运行镜像</dt><dd>{{ containerImage || 'icosp-local-busybox:1' }}</dd></div>
             <div><dt>租期</dt><dd>{{ leaseValue || '—' }} {{ leaseUnits[leaseUnit] }}</dd></div>
             <div><dt>实例终端</dt><dd><ElButton size="small" disabled>打开终端（暂未接入）</ElButton></dd></div>
           </template>

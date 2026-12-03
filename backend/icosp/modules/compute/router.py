@@ -1,4 +1,5 @@
 """Owner-scoped local CPU job submission, history and logs."""
+import json
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
@@ -19,6 +20,9 @@ router.include_router(catalog_router)
 
 
 class ExpectedSpec(BaseModel):
+    cpu_type: CatalogText | None = None
+    memory_type: CatalogText | None = None
+    scenario: CatalogText | None = None
     model_config = ConfigDict(extra="forbid", strict=True)
     cpu: int = Field(ge=1, le=4096)
     memory_mb: int = Field(ge=32, le=16777216)
@@ -34,6 +38,7 @@ class JobSubmission(BaseModel):
     expected_spec: ExpectedSpec | None = None
     template: Literal["prime_count", "cpu_benchmark", "container"] = "prime_count"
     limit: int = Field(default=100000, ge=1000, le=5_000_000)
+    requested_image: CatalogText | None = Field(default=None, min_length=1, max_length=64)
     lease_unit: Literal["day", "month", "year"] | None = None
     lease_value: int | None = None
 
@@ -47,6 +52,8 @@ class JobSubmission(BaseModel):
                 self.lease_unit, self.lease_value = "day", 1
             if self.lease_unit is None or self.lease_value is None or not 1 <= self.lease_value <= LEASE_LIMIT[self.lease_unit]:
                 raise ValueError("请选择有效使用期限：1–30 天、1–12 个月或 1–3 年")
+        elif self.requested_image is not None:
+            raise ValueError("只有容器实例可选择系统镜像")
         elif {"lease_unit", "lease_value"}.intersection(self.model_fields_set):
             raise ValueError("只有容器实例可指定使用期限")
         elif self.template == "container" or (self.kind == "prime_count" and self.template != "prime_count"):
@@ -103,7 +110,9 @@ def available_spec(conn, spec_id, expected):
             SELECT * FROM compute_spec WHERE id=:id AND pool_id=:pool AND enabled FOR SHARE
         """), {"id": spec_id, "pool": pool["id"]}).mappings().one_or_none()
         if spec:
-            if expected and any(spec[field] != value for field, value in expected.model_dump().items()):
+            if spec["gpu_count"]:
+                raise ApiError(409, "GPU_EXECUTOR_UNAVAILABLE", "GPU 执行器尚未接入")
+            if expected and any(spec[field] != value for field, value in expected.model_dump(exclude_unset=True).items()):
                 raise ApiError(409, "SPEC_CHANGED", "资源规格已更新，请刷新后重新确认")
             return {**spec, "pool_name": pool["name"]}
     raise ApiError(409, "SPEC_UNAVAILABLE", "该规格或资源池当前不接收新作业，请重新选择")
@@ -123,16 +132,22 @@ def insert_job(conn, owner, key, spec, workload, replaces=None):
     """), {"owner": owner}).scalar_one()
     if active >= 8:
         raise ApiError(429, "QUOTA_EXCEEDED", "已有 8 个未结束作业（含释放中），请在作业结束后重试")
+    image = workload.get("requested_image")
+    if image and not conn.execute(text("SELECT 1 FROM compute_image WHERE tag=:tag AND enabled FOR SHARE"),
+                                  {"tag": image}).first():
+        raise ApiError(409, "IMAGE_UNAVAILABLE", "该镜像已停用或不存在，请重新选择")
+    details = {key: spec[key] for key in ("cpu_type", "memory_type", "scenario")}
     job_id = uuid4().hex
     conn.execute(text("""
         INSERT INTO compute_job (id,owner_id,submit_key,name,kind,input_limit,spec_id,spec_name,pool_id,pool_name,
-                                 cpu,memory_mb,template,lease_unit,lease_value,replaces_job_id,timeout_seconds,container_image)
+                                 cpu,memory_mb,template,lease_unit,lease_value,replaces_job_id,timeout_seconds,container_image,requested_image,product_details)
         VALUES (:id,:owner,:key,:name,:kind,:limit,:spec_id,:spec_name,:pool_id,:pool_name,
-                :cpu,:memory_mb,:template,:lease_unit,:lease_value,:replaces,:timeout,:image)
+                :cpu,:memory_mb,:template,:lease_unit,:lease_value,:replaces,:timeout,:image,:requested_image,CAST(:product_details AS jsonb))
     """), {**workload, "id": job_id, "owner": owner, "key": key, "spec_id": spec["id"],
            "spec_name": spec["name"], "cpu": spec["cpu"], "memory_mb": spec["memory_mb"],
            "pool_id": spec["pool_id"], "pool_name": spec["pool_name"], "replaces": replaces,
            "timeout": None if workload["kind"] == "container" else batch_timeout_seconds(),
+           "requested_image": image, "product_details": json.dumps(details),
            "image": CONTAINER_IMAGE if workload["kind"] == "container" else None})
     log_job(conn, job_id, "已受理，等待资源池分配所选规格。")
     return lookup_job(conn, owner, job_id)
@@ -145,7 +160,7 @@ def submit_job(body: JobSubmission, request: Request, response: Response, submit
         existing = existing_submission(conn, owner, submit_key)
         if existing:
             job = lookup_job(conn, owner, existing)
-            fields = ("name", "kind", "limit", "spec_id", "template", "lease_unit", "lease_value")
+            fields = ("name", "kind", "limit", "spec_id", "template", "requested_image", "lease_unit", "lease_value")
             # Containers submitted before leases existed can replay their original submission.
             if job["kind"] == "container" and job["lease_unit"] is None and body.lease_unit == "day" and body.lease_value == 1:
                 fields = fields[:-2]

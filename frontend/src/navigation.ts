@@ -10,7 +10,8 @@ export const computeMenu = [
   ] },
   { name: '资源管理', admin: true, items: [
     { path: defaultPage+'/admin/pools', name: '资源池管理' },
-    { path: defaultPage+'/admin/specs', name: '规格管理' },
+    { path: defaultPage+'/admin/specs', name: '产品规格' },
+    { path: defaultPage+'/admin/images', name: '镜像管理' },
   ] },
 ]
 export const computePages = computeMenu.flatMap(group => group.items)

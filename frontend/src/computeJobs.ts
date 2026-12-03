@@ -4,7 +4,10 @@ export type EndReason = 'user_stop' | 'lease_expired' | 'runtime_exit' | 'start_
 export const leaseUnits: Record<LeaseUnit,string> = {day:'天',month:'个月',year:'年'}
 export const leaseMax: Record<LeaseUnit,number> = {day:30,month:12,year:3}
 
+export interface ComputeImage { tag: string; family: string; version: string; enabled: boolean }
+export interface ProductDetails { cpu_type: string; memory_type: string; scenario: string }
 export interface Job {
+  requested_image: string | null; product_details: ProductDetails | null
   id: string; name: string; kind: 'prime_count' | 'slurm' | 'container'; limit: number | null; state: JobState; executor: string
   stop_requested?: boolean; template?: string | null; spec_id: string; spec_name?: string | null; cpu: number; memory_mb: number
   pool_id: string; pool_name: string | null; lease_unit: LeaseUnit | null; lease_value: number | null
@@ -20,16 +23,18 @@ export const inProgress = (state: JobState) => state === 'accepted' || state ===
 export const number = new Intl.NumberFormat('zh-CN',{maximumFractionDigits:6})
 interface Capacity { cpu: number; memory_mb: number }
 export interface Pool extends Capacity {
+  gpu_count: number; gpu_model: string
   id: string; name: string; enabled: boolean; draining: boolean; queued_count?: number
   used_cpu: number; used_memory_mb: number
   capacity_floor?: Capacity & { running: Capacity; largest_request: Capacity; largest_spec: Capacity }
 }
-export interface Spec extends Capacity { id: string; name: string; enabled: boolean; pool_id: string }
-export type SpecSnapshot = Pick<Spec, 'cpu' | 'memory_mb' | 'name' | 'pool_id'>
+export interface Spec extends Capacity, ProductDetails { gpu_count: number; gpu_model: string; id: string; name: string; enabled: boolean; pool_id: string }
+export type SpecSnapshot = Pick<Spec, 'cpu' | 'memory_mb' | 'name' | 'pool_id'> & Partial<ProductDetails>
 export function specSnapshot(spec: Spec): SpecSnapshot {
-  return {cpu:spec.cpu, memory_mb:spec.memory_mb, name:spec.name, pool_id:spec.pool_id}
+  return {cpu:spec.cpu, memory_mb:spec.memory_mb, name:spec.name, pool_id:spec.pool_id, cpu_type:spec.cpu_type, memory_type:spec.memory_type, scenario:spec.scenario}
 }
 export interface JobPayload {
+  requested_image?: string
   name: string; kind: 'container' | 'slurm'; spec_id: string; template?: string; limit?: number
   lease_unit?: LeaseUnit; lease_value?: number; expected_spec?: SpecSnapshot
 }

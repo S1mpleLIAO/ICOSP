@@ -39,7 +39,7 @@ def compute_schema():
                     conn.execute("""INSERT INTO compute_job(id,name,owner_id,submit_key,kind,template,input_limit,state,started_at)
                                     VALUES ('legacy','旧容器','alpha','legacy','container','container',100000,'running',
                                             now()-interval '2 years')""")
-                command.upgrade(cfg, "0027_compute_lifecycle")
+                command.upgrade(cfg, "head")
                 with psycopg.connect(options="-c search_path=" + name) as conn:
                     assert conn.execute("SELECT state,expires_at,lease_unit FROM compute_job").fetchone() == (
                         "running", None, None)

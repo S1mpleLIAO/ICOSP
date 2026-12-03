@@ -134,3 +134,42 @@ def test_intake_races_submission_and_drains_in_fifo_order(resources, monkeypatch
     read(api.patch(path, headers=ADMIN, json={"enabled": True}))
     empty = read(api.patch(path, headers=ADMIN, json={"draining": True}))
     assert not empty["enabled"] and not empty["draining"]
+
+
+def test_gpu_offering_uses_pool_hardware(resources):
+    api, _, cpu_pool, _ = resources
+    form = {"pool_id": cpu_pool, "name": "GPU 自动带入", "cpu": 2, "memory_mb": 256}
+    assert api.post("compute/specs", headers=ADMIN, json={**form, "gpu_count": 1}).status_code == 400
+    pool = read(api.post("compute/pools", headers=ADMIN, json={
+        "name": "GPU-" + uuid4().hex, "cpu": 16, "memory_mb": 4096, "gpu_count": 2, "gpu_model": "测试卡"
+    }), 201)
+    form["pool_id"] = pool["id"]
+    created = read(api.post("compute/specs", headers=ADMIN, json=form), 201)
+    assert created["gpu_count"] == 1
+    specs = read(api.get("compute/specs", headers=USER))["items"]
+    row = next(item for item in specs if item["id"] == created["id"])
+    assert row["gpu_model"] == "测试卡"
+    assert submit(api, created["id"]).json()["error"]["code"] == "GPU_EXECUTOR_UNAVAILABLE"
+    assert api.patch("compute/specs/" + created["id"], headers=ADMIN, json={"gpu_count": 3}).status_code == 409
+
+
+def test_requested_image_replay_and_retained_details(resources):
+    api, _, _, spec = resources
+    tag = "ubuntu:24.04"
+    image_path = "compute/images/" + tag
+    assert api.patch(image_path, headers=USER, json={"enabled": False}).status_code == 403
+    headers = {**USER, "Idempotency-Key": uuid4().hex}
+    form = {"name": "系统镜像申请", "kind": "container", "spec_id": spec, "requested_image": tag}
+    job = read(api.post("jobs", headers=headers, json=form), 202)
+    assert job["requested_image"] == tag and job["image"] == "icosp-local-busybox:1"
+    read(api.patch(image_path, headers=ADMIN, json={"enabled": False}))
+    try:
+        assert tag not in {row["tag"] for row in read(api.get("compute/images", headers=USER))["items"]}
+        assert read(api.post("jobs", headers=headers, json=form))["id"] == job["id"]
+        assert api.post("jobs", headers=headers, json={**form, "requested_image": "centos:7"}).status_code == 409
+        assert api.post("jobs", headers={**USER, "Idempotency-Key": uuid4().hex}, json=form).status_code == 409
+        read(api.patch("compute/specs/"+spec, headers=ADMIN, json={"scenario": "新的应用场景"}))
+        detail = read(api.get("jobs/"+job["id"], headers=USER))
+        assert detail["requested_image"] == tag and detail["product_details"]["scenario"] == "通用计算"
+    finally:
+        read(api.patch(image_path, headers=ADMIN, json={"enabled": True}))

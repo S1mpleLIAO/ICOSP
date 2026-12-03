@@ -48,3 +48,5 @@
 .compute-entry strong { display:flex; justify-content:space-between; align-items:center; font-size:1.03rem; }
 .compute-entry strong span { color:#356895; }
 .compute-entry small { color:var(--muted); font-size:.85rem; }
+
+.spec-subline { display:block; margin-top:.25rem; color:var(--muted); font-size:.8rem; }
