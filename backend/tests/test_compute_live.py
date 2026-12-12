@@ -1,8 +1,4 @@
-"""Live first-executor acceptance on huairouCPU; uses disposable ordinary users.
-
-Activate ICOSP, source /research/ICOSP/config/db-env.sh and set ICOSP_RUN_LIVE_TESTS=1.
-Run python -m pytest -q backend/tests/test_compute_live.py with the API and Worker up.
-"""
+"""Live first-executor acceptance with disposable users in the isolated test environment."""
 from contextlib import contextmanager
 from datetime import datetime
 import hashlib

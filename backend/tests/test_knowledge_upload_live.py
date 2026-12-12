@@ -36,7 +36,7 @@ def test_docx_above_proxy_memory_buffer_can_be_previewed():
     assert len(document) == 20787
     path = "knowledge-bases/uploads"
     with disposable_compute_users(1) as (user,), httpx.Client(
-        base_url="http://192.168.11.7:18080/api/v1/", trust_env=False, timeout=15
+        base_url="http://127.0.0.1:18080/api/v1/", trust_env=False, timeout=15
     ) as api:
         headers = login(api, user)
         upload = success(api.post(path, headers=headers, files={"file": ("中文功能模块.docx", document)}), 200)

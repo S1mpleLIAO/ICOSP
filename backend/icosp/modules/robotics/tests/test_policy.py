@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import mujoco as mj
 import numpy as np
 import onnx
@@ -8,9 +6,10 @@ from onnx import TensorProto, helper, numpy_helper
 
 from icosp.modules.robotics.motion import load_motion
 from icosp.modules.robotics.policy import MIMIC_ORDER, MJ_NAMES, inspect_policy, make_mimic_controller
+from icosp.modules.robotics.storage import asset_root
 
 
-ASSETS = Path("/research/ICOSP/data/robotics/e1")
+ASSETS = asset_root()
 
 
 def mimic_export():
